@@ -7,6 +7,7 @@ export const TOOL_NAMES: Record<string, string> = {
   "admin-dian-xml-excel": "Exportar Excel DIAN Manual",
   "rut-consulta": "Consulta RUT DIAN",
   "facturacion-electronica": "Facturación electrónica",
+  "facturador": "Facturador ContaGO (facturación + interfaz contable)",
   "documentos-soporte": "Documentos Soporte",
   "siigo-xml-accounting": "Contabilizar Gastos Siigo (XML)",
   "siigo-egresos": "Egresos Siigo",

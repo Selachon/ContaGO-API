@@ -8,6 +8,8 @@ import {
   listAllUsersForSubscriptions,
   updateUserToolSubscription,
   addToolPayment,
+  datosFacturador,
+  FACTURADOR_TOOL_ID,
   closeToolSubscription,
   updateToolPayment,
   deleteToolPayment,
@@ -31,7 +33,7 @@ import {
 import { requireAuth } from "../middleware/auth.js";
 import { analyticsPayload } from "../services/usageAnalytics.js";
 import { getOfficialPdfByNumber } from "../billing/invoices.js";
-import { ContableError, facturarVentaContable, lugaresContable, pdfContable, prepararVentaContable } from "../services/contablePortal.js";
+import { ContableError, facturarVentaContable, habilitarFacturadorContable, lugaresContable, pdfContable, prepararVentaContable } from "../services/contablePortal.js";
 import { COMMISSION_RATE, listLedgerRows, setInvoice, planLegacyImport, runLegacyImport } from "../services/facturacionService.js";
 import { emitTestInvoice, getInvoiceFile } from "../services/alanubeInvoicing.js";
 import { CREDIT_CONCEPTS, defaultConcept, describeCreditNoteTarget, emitTestCreditNote } from "../services/alanubeCreditNotes.js";
@@ -928,6 +930,17 @@ router.post("/facturacion/factura", async (req: Request, res: Response) => {
 });
 
 // Facturar una venta del portal con el software contable: se prepara (cliente validado con la DIAN) y, confirmada, se emite
+/** Tras una venta del Facturador: crea o renueva la cuenta del cliente en el software contable. Un fallo no deshace la venta; se avisa para reintentar. */
+async function sincronizarFacturador(userId: string, nuevoEnlace = false): Promise<{ ok: boolean; enlace?: string; creado?: boolean; error?: string }> {
+  try {
+    const d = await datosFacturador(userId);
+    if (!d) return { ok: false, error: "Cliente no encontrado." };
+    const r = await habilitarFacturadorContable({ ...d, nuevoEnlace });
+    return { ok: true, creado: r.creado, ...(r.enlace ? { enlace: r.enlace } : {}) };
+  } catch (e: any) {
+    return { ok: false, error: e?.message || "No se pudo habilitar el acceso al facturador." };
+  }
+}
 const ventaDe = (src: any) => ({ userId: String(src?.userId || ""), toolId: String(src?.toolId || ""), paymentId: String(src?.paymentId || "") });
 // Un paquete: varias ventas del mismo cliente (query pagos=toolId:paymentId,… o cuerpo pagos=[{toolId,paymentId}]) en una sola factura
 const ventasDe = (src: any) => {
@@ -1210,6 +1223,15 @@ router.post("/users/:id/close-subscription", requireAuth, async (req: Request, r
   }
 });
 
+// Reintenta la habilitación del cliente en el facturador y, si se pide, genera un enlace nuevo para fijar su clave
+router.post("/users/:id/facturador/acceso", requireAuth, async (req: Request, res: Response) => {
+  if (!req.user?.isAdmin) return res.status(403).json({ ok: false, message: "Acceso denegado" });
+  if (!ObjectId.isValid(req.params.id)) return res.status(400).json({ ok: false, message: "ID de usuario invalido" });
+  const facturador = await sincronizarFacturador(req.params.id, req.body?.nuevoEnlace === true);
+  await logAdminAction({ actorId: req.user.userId, action: "facturador_acceso", targetUserId: req.params.id, after: { ok: facturador.ok, nuevoEnlace: req.body?.nuevoEnlace === true }, ip: req.ip, userAgent: req.get("user-agent") });
+  res.status(facturador.ok ? 200 : 502).json({ ok: facturador.ok, facturador, message: facturador.error });
+});
+
 router.post("/users/:id/tool-subscriptions/:toolId/payments", requireAuth, async (req: Request, res: Response) => {
   if (!req.user?.isAdmin) return res.status(403).json({ ok: false, message: "Acceso denegado" });
   const { id, toolId } = req.params;
@@ -1221,7 +1243,9 @@ router.post("/users/:id/tool-subscriptions/:toolId/payments", requireAuth, async
       actorId: req.user.userId, action: "add_tool_payment", targetUserId: id,
       after: { toolId, ...(req.body || {}) }, ip: req.ip, userAgent: req.get("user-agent"),
     });
-    res.json({ ok: true, user });
+    // Paquete Facturador: la venta habilita (o renueva) el acceso del cliente al software contable
+    const facturador = toolId === FACTURADOR_TOOL_ID && req.body?.type !== "devolucion" ? await sincronizarFacturador(id) : undefined;
+    res.json({ ok: true, user, ...(facturador ? { facturador } : {}) });
   } catch (err: any) {
     res.status(400).json({ ok: false, message: err.message || "Error registrando el pago" });
   }
@@ -1238,7 +1262,8 @@ router.patch("/users/:id/tool-subscriptions/:toolId/payments/:paymentId", requir
       actorId: req.user.userId, action: "update_tool_payment", targetUserId: id,
       after: { toolId, paymentId, ...(req.body || {}) }, ip: req.ip, userAgent: req.get("user-agent"),
     });
-    res.json({ ok: true, user });
+    const facturador = toolId === FACTURADOR_TOOL_ID ? await sincronizarFacturador(id) : undefined;
+    res.json({ ok: true, user, ...(facturador ? { facturador } : {}) });
   } catch (err: any) {
     res.status(400).json({ ok: false, message: err.message || "Error actualizando el pago" });
   }
@@ -1255,7 +1280,8 @@ router.delete("/users/:id/tool-subscriptions/:toolId/payments/:paymentId", requi
       actorId: req.user.userId, action: "delete_tool_payment", targetUserId: id,
       after: { toolId, paymentId }, ip: req.ip, userAgent: req.get("user-agent"),
     });
-    res.json({ ok: true, user });
+    const facturador = toolId === FACTURADOR_TOOL_ID ? await sincronizarFacturador(id) : undefined;
+    res.json({ ok: true, user, ...(facturador ? { facturador } : {}) });
   } catch (err: any) {
     res.status(400).json({ ok: false, message: err.message || "Error eliminando el pago" });
   }

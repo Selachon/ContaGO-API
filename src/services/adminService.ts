@@ -1231,3 +1231,19 @@ export async function updatePersonalKanbanBoard(
     updatedBy: userId,
   };
 }
+
+
+/** Herramienta del paquete Facturador: cada venta o renovación habilita (o renueva) la cuenta del cliente en el software contable. */
+export const FACTURADOR_TOOL_ID = "facturador";
+
+export async function datosFacturador(id: string) {
+  const rec: any = await usersCollection().findOne({ _id: new ObjectId(id) }, { projection: { email: 1, name: 1, toolSubscriptions: 1, toolCompanyLimits: 1, companiesInPlan: 1 } });
+  if (!rec) return null;
+  const sub = rec.toolSubscriptions?.[FACTURADOR_TOOL_ID];
+  const fin = String(sub?.licenseEndDate || "").slice(0, 10);
+  return {
+    email: String(rec.email || ""), nombre: String(rec.name || ""),
+    venceEl: /^\d{4}-\d{2}-\d{2}$/.test(fin) ? fin : null,
+    maxEmpresas: Number(rec.toolCompanyLimits?.[FACTURADOR_TOOL_ID] ?? rec.companiesInPlan) || 1,
+  };
+}
