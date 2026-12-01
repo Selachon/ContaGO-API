@@ -633,6 +633,8 @@ export interface NewToolPaymentInput {
   addNits?: unknown;
   /** Facturador: documentos del plan vendido (60, 150, 300, 600 o 1.200); en renovación, si falta se conserva el anterior. */
   documentLimit?: unknown;
+  /** Facturador: empresas o personas para las que se contrata el sistema ({nit, nombre}); en activación son obligatorias. */
+  facturadorEmpresas?: unknown;
   note?: string;
   /** Devolución: venta original y si la herramienta se da de baja. */
   refundOf?: string;
@@ -641,6 +643,21 @@ export interface NewToolPaymentInput {
 
 /** Planes del paquete Facturador: documentos electrónicos que incluye al año. Ninguno es ilimitado. */
 export const PLANES_FACTURADOR = [60, 150, 300, 600, 1200];
+
+/** Empresas del Facturador: NIT o cédula sin dígito de verificación (6 a 10 dígitos) y nombre opcional; sin repetidos. */
+export function limpiarEmpresasFacturador(raw: unknown): { nit: string; nombre: string }[] {
+  const vistos = new Set<string>();
+  const out: { nit: string; nombre: string }[] = [];
+  for (const it of Array.isArray(raw) ? raw : []) {
+    const nit = String((it as any)?.nit ?? "").split("-")[0].replace(/\D/g, "").replace(/^0+/, "");
+    if (!nit) continue;
+    if (!/^\d{6,10}$/.test(nit)) throw new Error(`El NIT o cédula «${(it as any)?.nit}» no es válido: debe tener entre 6 y 10 dígitos, sin dígito de verificación.`);
+    if (vistos.has(nit)) continue;
+    vistos.add(nit);
+    out.push({ nit, nombre: String((it as any)?.nombre ?? "").replace(/\s+/g, " ").trim().slice(0, 150) });
+  }
+  return out;
+}
 
 const SALE_LOCKED_MSG = "La venta ya está facturada: no se puede modificar ni eliminar. Solo se cambia por código interno.";
 
@@ -741,7 +758,23 @@ export async function addToolPayment(id: string, toolId: string, input: NewToolP
     const companies = input.addCompanies === "" || input.addCompanies == null ? 0 : Number(input.addCompanies);
     if (isNaN(companies) || companies < 0 || !Number.isInteger(companies)) throw new Error("Empresas adicionales inválidas.");
     const nits = [...new Set((Array.isArray(input.addNits) ? input.addNits : []).map((n) => String(n).trim()).filter(Boolean))];
-    if (!companies && !nits.length && !payment.note) throw new Error("Indique qué se agrega: empresas, NITs o una nota.");
+    const empresasFact = toolId === FACTURADOR_TOOL_ID ? limpiarEmpresasFacturador(input.facturadorEmpresas) : [];
+    if (!companies && !nits.length && !empresasFact.length && !payment.note) throw new Error("Indique qué se agrega: empresas, NITs o una nota.");
+    if (toolId === FACTURADOR_TOOL_ID) {
+      const nuevas = limpiarEmpresasFacturador(input.facturadorEmpresas);
+      if (companies && !nuevas.length) throw new Error("Indique las empresas o personas (NIT o cédula) que se agregan al Facturador.");
+      if (nuevas.length) {
+        const previas: { nit: string; nombre: string }[] = Array.isArray(rec.facturadorEmpresas) ? rec.facturadorEmpresas : [];
+        const nuevasDeVerdad = nuevas.filter((n) => !previas.some((p) => p.nit === n.nit));
+        $set.facturadorEmpresas = [...previas, ...nuevasDeVerdad];
+        // El tope nunca queda por debajo de las empresas registradas
+        const total = previas.length + nuevasDeVerdad.length;
+        const limite = Number($set[`toolCompanyLimits.${toolId}`] ?? rec.toolCompanyLimits?.[toolId]) || 0;
+        if (total > limite) $set[`toolCompanyLimits.${toolId}`] = total;
+        $addToSet[`toolNits.${toolId}`] = { $each: nuevas.map((e) => e.nit) };
+        payment.addNits = nuevas.map((e) => e.nit);
+      }
+    }
     if (companies) {
       // El cupo sube donde realmente rige: el límite propio de la herramienta, o el global "Empresas en el plan"
       const own = rec.toolCompanyLimits?.[toolId];
@@ -799,6 +832,15 @@ export async function addToolPayment(id: string, toolId: string, input: NewToolP
       if (!PLANES_FACTURADOR.includes(pedido)) throw new Error(`Elige el plan del Facturador: ${PLANES_FACTURADOR.join(", ")} documentos.`);
       $set[`${base}.documentLimit`] = pedido;
       payment.documentLimit = pedido;
+    }
+    // Facturador: ¿para quién es el sistema? El cliente del portal suele ser el contador; las empresas se registran aquí
+    if (toolId === FACTURADOR_TOOL_ID && type === "activacion") {
+      const nuevas = limpiarEmpresasFacturador(input.facturadorEmpresas);
+      if (!nuevas.length) throw new Error("Indique la empresa o persona (NIT o cédula) para la que se contrata el Facturador.");
+      $set.facturadorEmpresas = nuevas;
+      $set[`toolCompanyLimits.${toolId}`] = nuevas.length;
+      $addToSet[`toolNits.${toolId}`] = { $each: nuevas.map((e) => e.nit) };
+      payment.addNits = nuevas.map((e) => e.nit);
     }
     $set[`${base}.licenseEndDate`] = end;
     $set[`${base}.paymentAmount`] = amount;
@@ -1251,7 +1293,7 @@ export async function updatePersonalKanbanBoard(
 export const FACTURADOR_TOOL_ID = "facturador";
 
 export async function datosFacturador(id: string) {
-  const rec: any = await usersCollection().findOne({ _id: new ObjectId(id) }, { projection: { email: 1, name: 1, toolSubscriptions: 1, toolCompanyLimits: 1, companiesInPlan: 1 } });
+  const rec: any = await usersCollection().findOne({ _id: new ObjectId(id) }, { projection: { email: 1, name: 1, toolSubscriptions: 1, toolCompanyLimits: 1, companiesInPlan: 1, facturadorEmpresas: 1 } });
   if (!rec) return null;
   const sub = rec.toolSubscriptions?.[FACTURADOR_TOOL_ID];
   const ini = String(sub?.licenseStartDate || "").slice(0, 10);
@@ -1259,6 +1301,7 @@ export async function datosFacturador(id: string) {
   return {
     email: String(rec.email || ""), nombre: String(rec.name || ""),
     venceEl: /^\d{4}-\d{2}-\d{2}$/.test(fin) ? fin : null,
+    empresas: (Array.isArray(rec.facturadorEmpresas) ? rec.facturadorEmpresas : []) as { nit: string; nombre: string }[],
     maxEmpresas: Number(rec.toolCompanyLimits?.[FACTURADOR_TOOL_ID] ?? rec.companiesInPlan) || 1,
     maxDocumentos: PLANES_FACTURADOR.includes(Number(sub?.documentLimit)) ? Number(sub.documentLimit) : null,
     desde: /^\d{4}-\d{2}-\d{2}$/.test(ini) ? ini : null,

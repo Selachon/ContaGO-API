@@ -931,12 +931,12 @@ router.post("/facturacion/factura", async (req: Request, res: Response) => {
 
 // Facturar una venta del portal con el software contable: se prepara (cliente validado con la DIAN) y, confirmada, se emite
 /** Tras una venta del Facturador: crea o renueva la cuenta del cliente en el software contable. Un fallo no deshace la venta; se avisa para reintentar. */
-async function sincronizarFacturador(userId: string, nuevoEnlace = false): Promise<{ ok: boolean; enlace?: string; creado?: boolean; error?: string }> {
+async function sincronizarFacturador(userId: string, nuevoEnlace = false): Promise<{ ok: boolean; enlace?: string; creado?: boolean; error?: string; empresas?: { nit: string; nombre?: string; estado: string; motivo?: string }[] }> {
   try {
     const d = await datosFacturador(userId);
     if (!d) return { ok: false, error: "Cliente no encontrado." };
     const r = await habilitarFacturadorContable({ ...d, nuevoEnlace });
-    return { ok: true, creado: r.creado, ...(r.enlace ? { enlace: r.enlace } : {}) };
+    return { ok: true, creado: r.creado, ...(r.enlace ? { enlace: r.enlace } : {}), ...(r.empresas?.length ? { empresas: r.empresas } : {}) };
   } catch (e: any) {
     return { ok: false, error: e?.message || "No se pudo habilitar el acceso al facturador." };
   }
