@@ -30,6 +30,7 @@ import erpRoutes from "./erp/routes/index.js";
 import supportDocsRoutes from "./routes/supportDocs.js";
 import supportDocsPublicRoutes from "./routes/supportDocsPublic.js";
 import billingRoutes from "./billing/routes.js";
+import { serviceKeyAuth, requireServiceKey } from "./middleware/serviceKey.js";
 import contableBridgeRoutes from "./routes/contableBridge.js";
 import { normalizarTokenSafeLinks } from "./middleware/validateDianUrl.js";
 import { connectMongo, seedAdminUser, migrateToolSlugs } from "./services/database.js";
@@ -106,6 +107,8 @@ app.use("/api/pdf-parse", pdfParseRoutes);
 app.use("/erp", erpRoutes);
 app.use("/documentos-soporte", supportDocsRoutes);
 app.use("/public/documentos-soporte", supportDocsPublicRoutes);
+// Interfaz contable del Facturador: las rutas de Interfaces 2.0, solo para el servicio de Contable (antes de /facturacion)
+app.use("/facturacion/interfaz", serviceKeyAuth, requireServiceKey, causacionInterfacesV2Routes);
 app.use("/facturacion", billingRoutes);
 app.use("/contable-bridge", contableBridgeRoutes);
 

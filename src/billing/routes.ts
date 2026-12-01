@@ -14,6 +14,7 @@ import { emitSupportDocument, getSupportDocFile, saveSupportDocDraft, supportNum
 import { lookupSupplier } from "../services/supportDocsService.js";
 import { creditNoteContext, getDoc, deleteDraft, emitCreditNote, emitInvoice, getDocFile, invoiceCustomerEmail, invoiceNumbering, jumpInvoiceNumber, getDocView, listDocs, resendInvoiceEmail, saveCreditNoteDraft, saveInvoiceDraft } from "./invoices.js";
 import { consumo, saveCupo } from "./consumo.js";
+import { empresaInterfaz, guardarImpuestos, importarImpuestosExcel, leerImpuestos, sincronizarEmisiones, traerParametrosSiigo } from "./interfaz.js";
 import { DianRangesError, fetchDianTestRanges } from "./dianRanges.js";
 
 const router = Router();
@@ -144,6 +145,13 @@ router.post("/empresas/:id/notas-credito/:did/emitir", rateLimit(30, 10 * 60_000
   try { res.json({ ok: true, emission: await emitCreditNote(actor(req), req.params.id, req.params.did, Number(req.body?.number) || undefined) }); }
   catch (err) { console.error("[Facturación] emitir nota crédito:", (err as Error)?.message); fail(res, err); }
 });
+// Interfaz contable (Facturador): empresa de Interfaces ligada y sincronización de lo emitido (el resto de rutas está en /facturacion/interfaz)
+router.get("/empresas/:id/interfaz", async (req, res) => { try { res.json({ ok: true, empresaId: await empresaInterfaz(actor(req), req.params.id) }); } catch (err) { fail(res, err); } });
+router.post("/empresas/:id/interfaz/sincronizar", rateLimit(30, 10 * 60_000), async (req, res) => { try { res.json({ ok: true, ...(await sincronizarEmisiones(actor(req), req.params.id)) }); } catch (err) { fail(res, err); } });
+router.get("/empresas/:id/interfaz/impuestos", async (req, res) => { try { res.json({ ok: true, tabla: await leerImpuestos(actor(req), req.params.id) }); } catch (err) { fail(res, err); } });
+router.put("/empresas/:id/interfaz/impuestos", async (req, res) => { try { res.json({ ok: true, tabla: await guardarImpuestos(actor(req), req.params.id, req.body?.tabla ?? req.body) }); } catch (err) { fail(res, err); } });
+router.post("/empresas/:id/interfaz/impuestos/importar", rateLimit(20, 10 * 60_000), async (req, res) => { try { res.json({ ok: true, tabla: await importarImpuestosExcel(actor(req), req.params.id, req.body?.archivo) }); } catch (err) { fail(res, err); } });
+router.post("/empresas/:id/interfaz/siigo/traer", rateLimit(6, 15 * 60_000), async (req, res) => { try { res.json({ ok: true, ...(await traerParametrosSiigo(actor(req), req.params.id, String(req.body?.email || "").trim(), String(req.body?.password || ""))) }); } catch (err) { fail(res, err); } });
 router.post("/empresas/:id/habilitacion-pruebas", rateLimit(20, 10 * 60_000), async (req, res) => { try { res.json({ ok: true, company: await sandboxEnableCompany(actor(req), req.params.id) }); } catch (err) { fail(res, err); } });
 router.post("/empresas/:id/resolucion-ds", async (req, res) => { try { res.json({ ok: true, company: await enableCompanySupportDocs(actor(req), req.params.id, req.body) }); } catch (err) { fail(res, err); } });
 router.get("/empresas/:id/proveedor", rateLimit(30, 10 * 60_000), async (req, res) => { try { const found = await lookupSupplier(String(req.query.docType || ""), String(req.query.id || "")); res.json({ ok: true, found: !!found, ...(found || {}) }); } catch (err) { fail(res, err); } });

@@ -69,6 +69,8 @@ export interface Ci2InterfazDoc {
   inicial: Record<string, number>;
   siguientes: Record<string, number>;
   advertencias: string[];
+  /** Solo el Facturador: la interfaz (y sus archivos) se borra sola en esa fecha. */
+  expiraEn?: Date;
   revertida?: boolean;
   archivos: { nombre: string; tipo: "interfaz" | "informe" | "terceros" }[];
 }
@@ -83,6 +85,8 @@ export async function ensureCi2Indexes(): Promise<void> {
   await colFacturas().createIndex({ empresaId: 1, cufe: 1 }, { unique: true }).catch(() => undefined);
   await colFacturas().createIndex({ empresaId: 1, estado: 1, fecha: -1 }).catch(() => undefined);
   await colInterfaces().createIndex({ empresaId: 1, createdAt: -1 }).catch(() => undefined);
+  // Las interfaces del Facturador son temporales: Mongo las borra solas al llegar `expiraEn` (las demás no lo tienen)
+  await colInterfaces().createIndex({ expiraEn: 1 }, { expireAfterSeconds: 0 }).catch(() => undefined);
 }
 
 function toFactura(d: any): Ci2Factura {

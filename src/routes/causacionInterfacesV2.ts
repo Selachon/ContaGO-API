@@ -120,12 +120,17 @@ import { rateLimit } from "../middleware/rateLimit.js";
 import { fetchSiigoComprobantes, fetchSiigoParametrizacion, SiigoWebError } from "../services/siigoWebSyncService.js";
 
 export const CI2_TOOL_ID = "causacion-interfaces-v2";
+/** Cuánto viven las interfaces generadas para el Facturador antes de borrarse (los documentos emitidos no se borran nunca). */
+export const DIAS_INTERFAZ_FACTURADOR = 30;
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 40 * 1024 * 1024, files: 1 } });
 
 const router = Router();
-router.use(requireAuth);
-router.use(requireToolAccess(CI2_TOOL_ID));
+// Acceso de servicio (Contable → Facturador): entra con la clave de servicio y solo sobre empresas propias del servicio.
+const userAuth = (req: Request, res: Response, next: NextFunction) => ((req as any).serviceCall ? next() : requireAuth(req, res, next));
+const userToolAccess = requireToolAccess(CI2_TOOL_ID);
+router.use(userAuth);
+router.use((req: Request, res: Response, next: NextFunction) => ((req as any).serviceCall ? next() : userToolAccess(req, res, next)));
 // Los índices se crean en la primera petición (al importar el módulo Mongo aún no está conectado).
 let indicesListos: Promise<void> | null = null;
 router.use((_req: Request, _res: Response, next: NextFunction) => {
@@ -1316,6 +1321,7 @@ router.post("/empresas/:id/generar", async (req: Request, res: Response) => {
 
     const r = generarInterfaz(entradas, {
       modo: venta ? "venta" : "compra",
+      consecutivoDelDocumento: !venta && (req as any).serviceCall ? true : undefined,
       ventasDetalle: venta && sistemaContable === "siigo" && cfgVentasDetalle.producto ? cfgVentasDetalle : undefined,
       inventario: !venta && !worldoffice && cfgInventario.activo ? cfgInventario : undefined,
       worldoffice,
@@ -1386,7 +1392,7 @@ router.post("/empresas/:id/generar", async (req: Request, res: Response) => {
 
     const usados = Object.fromEntries(Object.keys(r.siguientes).map((t) => [t, consecutivoInicial[t] ?? 1]));
     const interfazId = await guardarInterfaz(
-      { empresaId, userId: req.user!.userId, tipo, createdAt: new Date(), resumen: r.resumen, facturaIds: r.asignados.map((a) => a.id), inicial: usados, siguientes: r.siguientes, advertencias: r.advertencias },
+      { empresaId, userId: req.user!.userId, tipo, createdAt: new Date(), ...((req as any).serviceCall ? { expiraEn: new Date(Date.now() + DIAS_INTERFAZ_FACTURADOR * 86_400_000) } : {}), resumen: r.resumen, facturaIds: r.asignados.map((a) => a.id), inicial: usados, siguientes: r.siguientes, advertencias: r.advertencias },
       archivos,
       r.asignados
     );

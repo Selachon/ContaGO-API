@@ -141,6 +141,8 @@ export interface Ci2VentasDetalle {
 
 export interface Ci2Opciones {
   modo?: "compra" | "venta";
+  /** Compras (documento soporte del Facturador): el consecutivo del comprobante es el número del propio documento, no un contador. */
+  consecutivoDelDocumento?: boolean;
   ventasDetalle?: Ci2VentasDetalle;
   /** La descripción de cada línea es el concepto de la factura (FC<número> <qué se compró>, editable), con la etiqueta (RF, RTEICA, IVA19…) delante. */
   descripcionConcepto?: boolean;
@@ -794,7 +796,11 @@ export function generarInterfaz(facturas: Ci2FacturaInput[], opts: Ci2Opciones):
         errores.push({ id: f.id, docNumber: f.docNumber, proveedor: f.proveedor, mensaje: `El comprobante «${tipo}» no sirve para Siigo Pyme: usa la letra y el código, por ejemplo P-1.` });
         continue;
       }
-      consecutivo = opts.unSoloComprobante && unico.has(tipo) ? unico.get(tipo)! : contador[tipo] ?? 1;
+      consecutivo = opts.consecutivoDelDocumento ? extraerPrefijoConsecutivo(f.docNumber).consecutivo : opts.unSoloComprobante && unico.has(tipo) ? unico.get(tipo)! : contador[tipo] ?? 1;
+      if (opts.consecutivoDelDocumento && !(consecutivo > 0)) {
+        errores.push({ id: f.id, docNumber: f.docNumber, proveedor: f.proveedor, mensaje: "No se pudo sacar el consecutivo del número del documento." });
+        continue;
+      }
     }
     try {
       if (opts.worldoffice) {
