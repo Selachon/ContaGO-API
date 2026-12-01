@@ -404,8 +404,11 @@ function parseBancoBogota(pages: string[][]): { raws: RawMov[]; opening: number 
   // Filas de movimiento: DD/MM ... VALOR(±) SALDO. Las líneas de continuación
   // (descripción partida, "efectuada el...", "DAVIVIENDA el...") no casan.
   const raws: RawMov[] = [];
+  // El texto vertical del margen ("SUPERINTENDENCIA / FINANCIERA DE COLOMBIA") puede
+  // caer en la misma línea que un movimiento y anteponerse a la fecha: se descarta.
   const rowRx = /^(\d{2})\/(\d{2})\s+(.+?)\s+(-?[\d,]+\.\d{2})\s+([\d,]+\.\d{2})$/;
-  for (const line of all) {
+  for (const rawLine of all) {
+    const line = rawLine.replace(/^(?:SUPERINTENDENCIA|FINANCIERA DE COLOMBIA)\s+(?=\d{2}\/\d{2}\s)/i, "");
     const m = line.match(rowRx);
     if (!m) continue;
     const [, dd, mm, desc, valueStr, balanceStr] = m;
