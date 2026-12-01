@@ -168,7 +168,12 @@ export async function getProductionResolutions(nit: string): Promise<Array<{ pre
 
 export async function getAcquirerInfo(identificationType: string, identificationNumber: string): Promise<{ name: string; email: string } | null> {
   const q = `identificationType=${encodeURIComponent(identificationType)}&identificationNumber=${encodeURIComponent(identificationNumber)}`;
-  const r = await request<{ receiverName?: string; receiverEmail?: string }>("GET", `/acquirer-info?${q}`);
+  // AEP19001 (404): el documento no está en el registro de la DIAN. No es una caída: la persona simplemente no aparece y se factura con los datos escritos a mano.
+  const r = await request<{ receiverName?: string; receiverEmail?: string }>("GET", `/acquirer-info?${q}`).catch((e: any) => {
+    if (/AEP19001|Purchaser information not found/i.test(String(e?.message))) return null;
+    throw e;
+  });
+  if (!r) return null;
   const name = (r.receiverName || "").trim();
   if (!name || /consumidor\s+final/i.test(name)) return null;
   return { name, email: (r.receiverEmail || "").trim() };

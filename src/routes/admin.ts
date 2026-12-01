@@ -36,7 +36,7 @@ import { COMMISSION_RATE, listLedgerRows, setInvoice, planLegacyImport, runLegac
 import { emitTestInvoice, getInvoiceFile } from "../services/alanubeInvoicing.js";
 import { CREDIT_CONCEPTS, defaultConcept, describeCreditNoteTarget, emitTestCreditNote } from "../services/alanubeCreditNotes.js";
 import { saveRut, getRut, rutAvailability } from "../services/rutStorage.js";
-import { createDemoInvite, listDemoInvites, TOOL_SUCCESSOR, updateUserPassword, resetExtActivation } from "../services/database.js";
+import { createDemoInvite, listDemoInvites, TOOL_SUCCESSOR, updateUserPassword, resetExtActivation, getDb } from "../services/database.js";
 import { listCompaniesForUser, updateCompanySubscription, updateToolSubscription, listAllSubscriptionRows, removePaymentFromHistory } from "../services/siigoCompaniesService.js";
 
 const router = Router();
@@ -939,6 +939,14 @@ const falla = (res: Response, err: any) => res.status(err instanceof ContableErr
 router.get("/facturacion/venta/preparar", async (req: Request, res: Response) => {
   try { res.json(await prepararVentaContable(ventasDe(req.query), req.query.document ? { docType: String(req.query.docType || ""), document: String(req.query.document) } : undefined)); } catch (err) {
     await logAdminAction({ actorId: req.user!.userId, action: "invoice_prepare_failed", after: { ventas: ventasDe(req.query), motivo: (err as Error)?.message }, ip: req.ip, userAgent: req.get("user-agent") }).catch(() => undefined);
+    // Si falló la consulta del documento en la DIAN, se devuelve el documento que se intentó para que quien factura lo confirme o lo cambie
+    if (err instanceof ContableError && /consultar la DIAN/i.test(err.message)) {
+      const b: any = req.query.document ? null : (await getDb().collection("users").findOne({ _id: new ObjectId(String(req.query.userId || "")) }, { projection: { billing: 1 } }).catch(() => null))?.billing;
+      const documento = req.query.document
+        ? { docType: String(req.query.docType || "NIT").toUpperCase(), document: String(req.query.document) }
+        : { docType: String(b?.idType || (b?.isCompany ? "NIT" : "CC")).toUpperCase(), document: String(b?.id || "").replace(/\D/g, "") };
+      return res.status(err.status).json({ ok: false, message: err.message, codigo: "DIAN_NO_RESPONDE", documento });
+    }
     falla(res, err);
   }
 });
