@@ -91,7 +91,9 @@ export interface ToolPayment {
   addCompanies?: number;
   addNits?: string[];
   /** Cómo quedó el plan de la herramienta al registrar la venta (empresas y NITs habilitados). */
-  planAfter?: { companies?: number; nits: string[] };
+  planAfter?: { companies?: number; nits: string[]; documents?: number };
+  /** Facturador: documentos al año que incluye el plan vendido. */
+  documentLimit?: number;
   note?: string;
   createdAt: string;
 }
@@ -629,11 +631,16 @@ export interface NewToolPaymentInput {
   alignToBase?: boolean;
   addCompanies?: unknown;
   addNits?: unknown;
+  /** Facturador: documentos del plan vendido (60, 150, 300, 600 o 1.200); en renovación, si falta se conserva el anterior. */
+  documentLimit?: unknown;
   note?: string;
   /** Devolución: venta original y si la herramienta se da de baja. */
   refundOf?: string;
   cancelTool?: boolean;
 }
+
+/** Planes del paquete Facturador: documentos electrónicos que incluye al año. Ninguno es ilimitado. */
+export const PLANES_FACTURADOR = [60, 150, 300, 600, 1200];
 
 const SALE_LOCKED_MSG = "La venta ya está facturada: no se puede modificar ni eliminar. Solo se cambia por código interno.";
 
@@ -786,6 +793,13 @@ export async function addToolPayment(id: string, toolId: string, input: NewToolP
       $addToSet.nits = { $each: nits };
       payment.addNits = nits;
     }
+    // Facturador: el plan fija cuántos documentos puede emitir en el periodo (en renovación, si no se indica, queda el mismo plan)
+    if (toolId === FACTURADOR_TOOL_ID) {
+      const pedido = input.documentLimit === "" || input.documentLimit == null ? Number(sub.documentLimit) : Number(input.documentLimit);
+      if (!PLANES_FACTURADOR.includes(pedido)) throw new Error(`Elige el plan del Facturador: ${PLANES_FACTURADOR.join(", ")} documentos.`);
+      $set[`${base}.documentLimit`] = pedido;
+      payment.documentLimit = pedido;
+    }
     $set[`${base}.licenseEndDate`] = end;
     $set[`${base}.paymentAmount`] = amount;
     $set[`${base}.paidAt`] = paidAt;
@@ -811,7 +825,7 @@ export async function addToolPayment(id: string, toolId: string, input: NewToolP
       nitsAfter = global;
     }
   }
-  payment.planAfter = { ...(companiesAfter != null && { companies: Number(companiesAfter) }), nits: nitsAfter };
+  payment.planAfter = { ...(companiesAfter != null && { companies: Number(companiesAfter) }), nits: nitsAfter, ...(payment.documentLimit && { documents: payment.documentLimit }) };
 
   $push[`${base}.payments`] = { $each: [...prior, payment] };
   const ops: Record<string, unknown> = { $set, $push };
@@ -1240,10 +1254,13 @@ export async function datosFacturador(id: string) {
   const rec: any = await usersCollection().findOne({ _id: new ObjectId(id) }, { projection: { email: 1, name: 1, toolSubscriptions: 1, toolCompanyLimits: 1, companiesInPlan: 1 } });
   if (!rec) return null;
   const sub = rec.toolSubscriptions?.[FACTURADOR_TOOL_ID];
+  const ini = String(sub?.licenseStartDate || "").slice(0, 10);
   const fin = String(sub?.licenseEndDate || "").slice(0, 10);
   return {
     email: String(rec.email || ""), nombre: String(rec.name || ""),
     venceEl: /^\d{4}-\d{2}-\d{2}$/.test(fin) ? fin : null,
     maxEmpresas: Number(rec.toolCompanyLimits?.[FACTURADOR_TOOL_ID] ?? rec.companiesInPlan) || 1,
+    maxDocumentos: PLANES_FACTURADOR.includes(Number(sub?.documentLimit)) ? Number(sub.documentLimit) : null,
+    desde: /^\d{4}-\d{2}-\d{2}$/.test(ini) ? ini : null,
   };
 }

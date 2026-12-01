@@ -75,3 +75,18 @@ export async function consumo(opts: { mes?: string } = {}) {
     empresas: [...porEmpresa.values()].sort((a, b) => b.total - a.total),
   };
 }
+
+/**
+ * Documentos válidos (aceptados por la DIAN) que emitieron unas empresas del Facturador desde una fecha: facturas, notas crédito y
+ * documentos soporte. Es lo que se descuenta del plan del cliente. En el entorno de pruebas cuentan todos.
+ */
+export async function documentosEmitidos(companyIds: string[], desde: string): Promise<{ total: number; porEmpresa: Record<string, number> }> {
+  const ids = companyIds.filter(Boolean).slice(0, 200);
+  if (!ids.length) return { total: 0, porEmpresa: {} };
+  const filtro: any = { companyId: { $in: ids }, status: "emitida", "emission.accepted": true, type: { $in: ["invoice", "creditNote", "supportDocument"] } };
+  if (/^\d{4}-\d{2}-\d{2}$/.test(desde)) filtro["emission.at"] = { $gte: desde };
+  if (ambienteActual() === "produccion") filtro.ambiente = "produccion";
+  const rows = await docs().aggregate([{ $match: filtro }, { $group: { _id: "$companyId", n: { $sum: 1 } } }]).toArray();
+  const porEmpresa = Object.fromEntries(rows.map((r: any) => [String(r._id), r.n as number]));
+  return { total: rows.reduce((t: number, r: any) => t + r.n, 0), porEmpresa };
+}

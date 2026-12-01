@@ -29,7 +29,7 @@ export const prepararVentaContable = (t: VentaRef | VentaRef[], doc?: { docType?
   llamar<any>(`/preparar?venta=${encodeURIComponent(ventasKey(t))}${doc?.document ? `&docType=${encodeURIComponent(doc.docType || "")}&document=${encodeURIComponent(doc.document)}` : ""}`);
 export const facturarVentaContable = (t: VentaRef | VentaRef[], cliente: unknown) => llamar<any>("/facturar", { method: "POST", body: { venta: ventasKey(t), cliente } });
 /** Cuenta del cliente en el facturador (app.contago.com.co): se crea o actualiza con cada venta o renovación del paquete. */
-export const habilitarFacturadorContable = (body: { email: string; nombre: string; venceEl: string | null; maxEmpresas: number; nuevoEnlace?: boolean }) =>
+export const habilitarFacturadorContable = (body: { email: string; nombre: string; venceEl: string | null; maxEmpresas: number; maxDocumentos: number | null; desde: string | null; nuevoEnlace?: boolean }) =>
   llamar<{ ok: boolean; creado: boolean; vence: string | null; maxEmpresas: number | null; enlace?: string }>("/facturador", { method: "POST", body });
 export const lugaresContable = () => llamar<any>("/lugares");
 

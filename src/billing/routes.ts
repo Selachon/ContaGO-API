@@ -13,7 +13,7 @@ import { CUSTOMER_DOC_TYPES, TAX_PERCENTS, deleteCustomer, deleteProduct, listCu
 import { emitSupportDocument, getSupportDocFile, saveSupportDocDraft, supportNumbering } from "./supportDocuments.js";
 import { lookupSupplier } from "../services/supportDocsService.js";
 import { creditNoteContext, getDoc, deleteDraft, emitCreditNote, emitInvoice, getDocFile, invoiceCustomerEmail, invoiceNumbering, jumpInvoiceNumber, getDocView, listDocs, resendInvoiceEmail, saveCreditNoteDraft, saveInvoiceDraft } from "./invoices.js";
-import { consumo, saveCupo } from "./consumo.js";
+import { consumo, documentosEmitidos, saveCupo } from "./consumo.js";
 import { empresaInterfaz, guardarImpuestos, importarImpuestosExcel, leerImpuestos, sincronizarEmisiones, traerParametrosSiigo } from "./interfaz.js";
 import { DianRangesError, fetchDianTestRanges } from "./dianRanges.js";
 
@@ -40,6 +40,7 @@ function friendly(err: any): string {
 const fail = (res: Response, err: any, status = 400) => res.status(status).json({ ok: false, message: friendly(err) });
 
 // Administración de la plataforma (solo el servicio de Contable; ahí se limita a los administradores de ContaGO SAS)
+router.post("/admin/conteo", requireServiceKey, async (req, res) => { try { res.json({ ok: true, ...(await documentosEmitidos(Array.isArray(req.body?.companyIds) ? req.body.companyIds.map(String) : [], String(req.body?.desde || ""))) }); } catch (err) { fail(res, err); } });
 router.get("/admin/consumo", requireServiceKey, async (req, res) => { try { res.json({ ok: true, ...(await consumo({ mes: String(req.query.mes || "") })) }); } catch (err) { fail(res, err); } });
 router.put("/admin/cupo", requireServiceKey, async (req, res) => { try { res.json({ ok: true, cupo: await saveCupo(req.body) }); } catch (err) { fail(res, err); } });
 
