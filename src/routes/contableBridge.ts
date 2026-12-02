@@ -1,10 +1,12 @@
 import { Router, Request, Response } from "express";
+import multer from "multer";
 import { v4 as uuidv4 } from "uuid";
 import { requireServiceKey, serviceKeyAuth } from "../middleware/serviceKey.js";
 import { ingestNewByDateRange, type IngestResult } from "../services/siigoDianIngestService.js";
 import { latestDianTokenForNit } from "../services/dianMailboxService.js";
 import { listLedgerRows, setInvoice } from "../services/facturacionService.js";
 import { TOOL_NAMES } from "../services/toolNames.js";
+import { processXmlBatch } from "../services/siigoAccountingService.js";
 import { attachJobs, isJobAborted } from "../services/jobGuard.js";
 import type { ProgressData } from "../types/dian.js";
 
@@ -166,6 +168,25 @@ router.get("/dian/ingest/:jobId/pdf/:cufe", (req: Request, res: Response) => {
   res.setHeader("Content-Type", "application/pdf");
   res.setHeader("X-Pdf-Name", encodeURIComponent(it.pdfName || "factura.pdf"));
   res.send(Buffer.from(it.pdfBase64, "base64"));
+});
+
+// Facturas electrónicas que llegan al correo del cliente (ZIP con XML + PDF, o XML y PDF sueltos): se leen con el mismo lector de la DIAN
+// y se devuelven con su PDF (el del proveedor) para que Contable las registre sin pasar por la DIAN.
+const correoUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 8 } });
+router.post("/correo/leer", correoUpload.array("files", 8), async (req: Request, res: Response) => {
+  try {
+    const files = ((req.files as Express.Multer.File[]) || []).map((f) => ({ name: Buffer.from(f.originalname, "latin1").toString("utf8"), buffer: f.buffer }));
+    if (!files.length) return res.status(400).json({ ok: false, message: "No llegó ningún archivo." });
+    const items = await processXmlBatch(files);
+    res.json({
+      ok: true,
+      items: items.filter((i) => i.ok && i.xml && !i.ignored).map((i) => ({ fileName: i.fileName, xml: i.xml, pdfBase64: i.pdfBase64 ?? null, pdfName: i.pdfName ?? null })),
+      failures: items.filter((i) => !i.ok && !i.ignored).map((i) => ({ fileName: i.fileName, error: i.message || "No se pudo leer" })),
+      ignored: items.filter((i) => i.ignored).length,
+    });
+  } catch (e: any) {
+    res.status(500).json({ ok: false, message: e?.message || "No se pudo leer el correo." });
+  }
 });
 
 router.post("/dian/ingest/:jobId/cancel", (req: Request, res: Response) => {
