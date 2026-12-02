@@ -119,8 +119,17 @@ export async function getDoc(a: Actor, companyId: string, id: string) {
 /** Documento para pantalla: sin el payload crudo, con el correo del cliente y el ambiente en que se emitió. */
 export async function getDocView(a: Actor, companyId: string, id: string) {
   const d = await getDoc(a, companyId, id);
-  const cu = d.input?.customerId ? await customerEmailOf(a, companyId, d.input.customerId) : null;
+  const cu = await customerIdOf(companyId, d).then(cid => (cid ? customerEmailOf(a, companyId, cid) : null));
   return { ...view(d), customerEmail: cu?.email ?? null, customerAddress: cu?.address ?? null };
+}
+/** Cliente de un documento: el de la factura, o el de la factura original cuando es una nota crédito. */
+async function customerIdOf(companyId: string, d: any): Promise<string | null> {
+  if (d.input?.customerId) return d.input.customerId;
+  if (d.type === "creditNote" && d.input?.invoiceDocId) {
+    const inv = await docs().findOne({ _id: oid(d.input.invoiceDocId), companyId });
+    return (inv as any)?.input?.customerId ?? null;
+  }
+  return null;
 }
 async function customerEmailOf(a: Actor, companyId: string, customerId: string) {
   try { const c: any = await getCustomer(a, companyId, customerId); return { email: c.email as string | undefined, address: c.address as string | undefined }; } catch { return null; }
@@ -232,18 +241,19 @@ const EMAIL_RX = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
 /** Correo que tiene el cliente en la factura (el que se propone al reenviar). */
 export async function invoiceCustomerEmail(a: Actor, companyId: string, id: string): Promise<string> {
   const d = await getDoc(a, companyId, id);
-  const cu = await getCustomer(a, companyId, d.input.customerId).catch(() => null);
+  const cid = await customerIdOf(companyId, d);
+  const cu = cid ? await getCustomer(a, companyId, cid).catch(() => null) : null;
   return (cu?.email || "").trim();
 }
 
-/** Reenvía al correo indicado una factura emitida y aceptada (lo envía Alanube con el PDF y el XML oficiales). */
+/** Reenvía al correo indicado una factura o nota crédito emitida y aceptada (lo envía Alanube con el PDF y el XML oficiales). */
 export async function resendInvoiceEmail(a: Actor, companyId: string, id: string, rawEmail: unknown) {
   const company = await getCompany(a, companyId);
   const d = await getDoc(a, companyId, id);
-  if (d.type !== "invoice" || d.status !== "emitida" || !d.emission?.alanubeId) throw new Error("Solo se pueden reenviar facturas ya emitidas y aceptadas.");
+  if ((d.type !== "invoice" && d.type !== "creditNote") || d.status !== "emitida" || !d.emission?.alanubeId) throw new Error("Solo se pueden reenviar facturas y notas crédito ya emitidas y aceptadas.");
   const to = String(rawEmail ?? "").trim().toLowerCase();
   if (!EMAIL_RX.test(to) || to.length > 200) throw new Error("Escribe un correo válido.");
-  await sendDocumentEmail("01", d.emission.alanubeId, to, String(company.input?.email || to));
+  await sendDocumentEmail(d.type === "creditNote" ? "91" : "01", d.emission.alanubeId, to, String(company.input?.email || to));
   await docs().updateOne({ _id: oid(id) }, { $push: { emailsSent: { to, at: new Date().toISOString() } } } as any);
   return { to };
 }
