@@ -79,7 +79,7 @@ export async function saveCustomer(a: Actor, companyId: string, raw: any, id?: s
 export async function deleteCustomer(a: Actor, companyId: string, id: string) { await owned(a, companyId); await customers().deleteOne({ _id: oid(id), companyId }); }
 export async function getCustomer(a: Actor, companyId: string, id: string) { await owned(a, companyId); const d = await customers().findOne({ _id: oid(id), companyId }); if (!d) throw new Error("Cliente no encontrado."); return d; }
 
-export async function listProducts(a: Actor, companyId: string) { await owned(a, companyId); return (await products().find({ companyId }).sort({ name: 1 }).limit(2000).toArray()).map(view); }
+export async function listProducts(a: Actor, companyId: string) { await owned(a, companyId); return (await products().find({ companyId }).sort({ name: 1 }).limit(20000).toArray()).map(view); }
 export async function saveProduct(a: Actor, companyId: string, raw: any, id?: string) {
   await owned(a, companyId);
   const input = normalizeProduct(raw);
