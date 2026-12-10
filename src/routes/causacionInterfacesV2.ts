@@ -52,6 +52,7 @@ import {
   getCuentasConProducto,
   getCi2Vencimientos,
   getCuentasConVencimiento,
+  getCi2ConsecutivoDelDocumento,
   setConfigVentasDetalle,
   type ConfigInventario,
   setConfigInventario,
@@ -1280,7 +1281,7 @@ router.post("/empresas/:id/generar", async (req: Request, res: Response) => {
     const cuentasConProducto = await getCuentasConProducto(empresaId);
     const worldoffice = sistemaContable === "worldoffice";
     const siigoPyme = sistemaContable === "siigopyme";
-    const [vencPuc, vencExtra] = !worldoffice && !siigoPyme ? await Promise.all([getCuentasConVencimiento(empresaId), getCi2Vencimientos(empresaId)]) : [{}, {}];
+    const [vencPuc, vencExtra, consDelDoc] = !worldoffice && !siigoPyme ? await Promise.all([getCuentasConVencimiento(empresaId), getCi2Vencimientos(empresaId), getCi2ConsecutivoDelDocumento(empresaId)]) : [{}, {}, false];
     const vencimientos = { ...vencPuc, ...vencExtra };
     const configPyme = siigoPyme ? await getConfigSiigoPyme(empresaId) : null;
     const pymeCfg = await pymeDe(empresaId);
@@ -1327,7 +1328,7 @@ router.post("/empresas/:id/generar", async (req: Request, res: Response) => {
 
     const r = generarInterfaz(entradas, {
       modo: venta ? "venta" : "compra",
-      consecutivoDelDocumento: !venta && (req as any).serviceCall ? true : undefined,
+      consecutivoDelDocumento: !venta && ((req as any).serviceCall || consDelDoc) ? true : undefined,
       ventasDetalle: venta && sistemaContable === "siigo" && cfgVentasDetalle.producto ? cfgVentasDetalle : undefined,
       inventario: !venta && !worldoffice && cfgInventario.activo ? cfgInventario : undefined,
       worldoffice,

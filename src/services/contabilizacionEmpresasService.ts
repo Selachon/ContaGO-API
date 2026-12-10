@@ -613,6 +613,12 @@ const normVentasDetalle = (v: any): ConfigVentasDetalle => ({
   centro: String(v?.centro ?? "").trim(),
   cruce: v?.cruce === undefined ? true : !!v.cruce,
 });
+export async function getCi2ConsecutivoDelDocumento(empresaId: string): Promise<boolean> {
+  const oid = toObjectId(empresaId);
+  const doc = oid ? await getDb().collection<any>(EMPRESAS).findOne({ _id: oid }, { projection: { ci2ConsecutivoDelDocumento: 1 } }) : null;
+  return !!doc?.ci2ConsecutivoDelDocumento;
+}
+
 export async function getCi2Vencimientos(empresaId: string): Promise<Record<string, "proveedores" | "cartera">> {
   const oid = toObjectId(empresaId);
   const doc = oid ? await getDb().collection<any>(EMPRESAS).findOne({ _id: oid }, { projection: { ci2Vencimientos: 1 } }) : null;
