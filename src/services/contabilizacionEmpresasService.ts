@@ -613,6 +613,13 @@ const normVentasDetalle = (v: any): ConfigVentasDetalle => ({
   centro: String(v?.centro ?? "").trim(),
   cruce: v?.cruce === undefined ? true : !!v.cruce,
 });
+export async function getCuentasConProducto(empresaId: string): Promise<Record<string, { producto: string; cantidad: number }>> {
+  const oid = toObjectId(empresaId);
+  const doc = oid ? await getDb().collection<any>(EMPRESAS).findOne({ _id: oid }, { projection: { ci2CuentasConProducto: 1 } }) : null;
+  const raw = doc?.ci2CuentasConProducto;
+  return raw && typeof raw === "object" ? raw : {};
+}
+
 export async function getConfigVentasDetalle(empresaId: string): Promise<ConfigVentasDetalle> {
   const oid = toObjectId(empresaId);
   const doc = oid ? await getDb().collection<any>(EMPRESAS).findOne({ _id: oid }, { projection: { ci2VentasDetalle: 1 } }) : null;
@@ -666,11 +673,12 @@ export async function getCuentasConVencimiento(empresaId: string): Promise<Recor
 }
 
 /** Sistema contable, parámetros de Siigo Pyme e inventario de la empresa en una sola lectura (las pantallas de Interfaces 2.0 los usan juntos). */
-export async function getContextoCi2(empresaId: string): Promise<{ sistema: SistemaContable; pyme: ConfigSiigoPyme | null; inventario: ConfigInventario; ivaRama: ConfigIvaRama; pagos: ConfigPagos }> {
+export async function getContextoCi2(empresaId: string): Promise<{ sistema: SistemaContable; pyme: ConfigSiigoPyme | null; inventario: ConfigInventario; ivaRama: ConfigIvaRama; pagos: ConfigPagos; cuentasConProducto: Record<string, { producto: string; cantidad: number }> }> {
   const oid = toObjectId(empresaId);
-  const doc = oid ? await getDb().collection<any>(EMPRESAS).findOne({ _id: oid }, { projection: { sistemaContable: 1, siigoPyme: 1, inventario: 1, ci2IvaRama: 1, ci2Pagos: 1 } }) : null;
+  const doc = oid ? await getDb().collection<any>(EMPRESAS).findOne({ _id: oid }, { projection: { sistemaContable: 1, siigoPyme: 1, inventario: 1, ci2IvaRama: 1, ci2Pagos: 1, ci2CuentasConProducto: 1 } }) : null;
   const sistema = normSistema(doc?.sistemaContable);
-  return { sistema, pyme: sistema === "siigopyme" ? normPyme(doc?.siigoPyme) : null, inventario: normInventario(doc?.inventario), ivaRama: normIvaRama(doc?.ci2IvaRama), pagos: normPagos(doc?.ci2Pagos) };
+  const cuentasConProducto: Record<string, { producto: string; cantidad: number }> = doc?.ci2CuentasConProducto && typeof doc.ci2CuentasConProducto === "object" ? doc.ci2CuentasConProducto : {};
+  return { sistema, pyme: sistema === "siigopyme" ? normPyme(doc?.siigoPyme) : null, inventario: normInventario(doc?.inventario), ivaRama: normIvaRama(doc?.ci2IvaRama), pagos: normPagos(doc?.ci2Pagos), cuentasConProducto };
 }
 
 export async function getConfigWorldOffice(empresaId: string): Promise<ConfigWorldOffice> {

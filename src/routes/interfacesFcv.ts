@@ -53,6 +53,7 @@ import {
   getConfigInventario,
   getContextoCi2,
   getConfigVentasDetalle,
+  getCuentasConProducto,
   setConfigVentasDetalle,
   type ConfigInventario,
   setConfigInventario,
@@ -1298,6 +1299,7 @@ router.post("/empresas/:id/generar", async (req: Request, res: Response) => {
     const sistemaContable = await getSistemaContable(empresaId);
     const cfgVentasDetalle = await getConfigVentasDetalle(empresaId);
     const cfgInventario = await getConfigInventario(empresaId);
+    const cuentasConProducto = await getCuentasConProducto(empresaId);
     const worldoffice = sistemaContable === "worldoffice";
     const siigoPyme = sistemaContable === "siigopyme";
     const configPyme = siigoPyme ? await getConfigSiigoPyme(empresaId) : null;
@@ -1358,6 +1360,7 @@ router.post("/empresas/:id/generar", async (req: Request, res: Response) => {
       tipoPorPrefijo: prefijos,
       tipoPorDocumento,
       autorretencion: venta ? autorretencion : undefined,
+      cuentasConProducto: !venta && Object.keys(cuentasConProducto).length ? cuentasConProducto : undefined,
       impuestos: (impuestos?.rows || []) as Record<string, unknown>[],
       tipoCompras: comp.tipoCompras,
       tipoComprasNc: comp.tipoComprasNc,
