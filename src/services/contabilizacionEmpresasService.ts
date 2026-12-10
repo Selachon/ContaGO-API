@@ -309,6 +309,8 @@ export interface EmpresaPublic {
   puc: PucResumen;
   /** True si tiene las 3 tablas mínimas para compras/ventas. */
   listaParaContabilizar: boolean;
+  /** El consecutivo del comprobante sale del número del documento (DS); no se le pide al usuario. */
+  consecutivoDelDocumento: boolean;
 }
 
 export interface ConfigEmpresa {
@@ -392,6 +394,7 @@ function toPublic(doc: any): EmpresaPublic {
       cuentas: Array.isArray(doc.puc?.cuentas) ? doc.puc.cuentas.length : 0,
     },
     listaParaContabilizar: tablas.paramCompras.cargada && tablas.paramVentas.cargada && tablas.impuestos.cargada,
+    consecutivoDelDocumento: !!doc.ci2ConsecutivoDelDocumento,
   };
 }
 
