@@ -50,6 +50,8 @@ import {
   getContextoCi2,
   getConfigVentasDetalle,
   getCuentasConProducto,
+  getCi2Vencimientos,
+  getCuentasConVencimiento,
   setConfigVentasDetalle,
   type ConfigInventario,
   setConfigInventario,
@@ -1278,6 +1280,8 @@ router.post("/empresas/:id/generar", async (req: Request, res: Response) => {
     const cuentasConProducto = await getCuentasConProducto(empresaId);
     const worldoffice = sistemaContable === "worldoffice";
     const siigoPyme = sistemaContable === "siigopyme";
+    const [vencPuc, vencExtra] = !worldoffice && !siigoPyme ? await Promise.all([getCuentasConVencimiento(empresaId), getCi2Vencimientos(empresaId)]) : [{}, {}];
+    const vencimientos = { ...vencPuc, ...vencExtra };
     const configPyme = siigoPyme ? await getConfigSiigoPyme(empresaId) : null;
     const pymeCfg = await pymeDe(empresaId);
     if (siigoPyme && venta) return err(res, new Error("Siigo Pyme solo está habilitado para compras por ahora."));
@@ -1335,6 +1339,7 @@ router.post("/empresas/:id/generar", async (req: Request, res: Response) => {
       tipoPorDocumento,
       autorretencion: venta ? autorretencion : undefined,
       cuentasConProducto: !venta && Object.keys(cuentasConProducto).length ? cuentasConProducto : undefined,
+      vencimientos: !venta && Object.keys(vencimientos).length ? vencimientos : undefined,
       impuestos: (impuestos?.rows || []) as Record<string, unknown>[],
       tipoCompras: comp.tipoCompras,
       tipoComprasNc: comp.tipoComprasNc,

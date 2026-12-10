@@ -613,7 +613,14 @@ const normVentasDetalle = (v: any): ConfigVentasDetalle => ({
   centro: String(v?.centro ?? "").trim(),
   cruce: v?.cruce === undefined ? true : !!v.cruce,
 });
-export async function getCuentasConProducto(empresaId: string): Promise<Record<string, { producto: string; cantidad: number }>> {
+export async function getCi2Vencimientos(empresaId: string): Promise<Record<string, "proveedores" | "cartera">> {
+  const oid = toObjectId(empresaId);
+  const doc = oid ? await getDb().collection<any>(EMPRESAS).findOne({ _id: oid }, { projection: { ci2Vencimientos: 1 } }) : null;
+  const raw = doc?.ci2Vencimientos;
+  return raw && typeof raw === "object" ? raw : {};
+}
+
+export async function getCuentasConProducto(empresaId: string): Promise<Record<string, { producto: string; cantidad: number; accion?: string }>> {
   const oid = toObjectId(empresaId);
   const doc = oid ? await getDb().collection<any>(EMPRESAS).findOne({ _id: oid }, { projection: { ci2CuentasConProducto: 1 } }) : null;
   const raw = doc?.ci2CuentasConProducto;
@@ -677,7 +684,7 @@ export async function getContextoCi2(empresaId: string): Promise<{ sistema: Sist
   const oid = toObjectId(empresaId);
   const doc = oid ? await getDb().collection<any>(EMPRESAS).findOne({ _id: oid }, { projection: { sistemaContable: 1, siigoPyme: 1, inventario: 1, ci2IvaRama: 1, ci2Pagos: 1, ci2CuentasConProducto: 1 } }) : null;
   const sistema = normSistema(doc?.sistemaContable);
-  const cuentasConProducto: Record<string, { producto: string; cantidad: number }> = doc?.ci2CuentasConProducto && typeof doc.ci2CuentasConProducto === "object" ? doc.ci2CuentasConProducto : {};
+  const cuentasConProducto: Record<string, { producto: string; cantidad: number; accion?: string }> = doc?.ci2CuentasConProducto && typeof doc.ci2CuentasConProducto === "object" ? doc.ci2CuentasConProducto : {};
   return { sistema, pyme: sistema === "siigopyme" ? normPyme(doc?.siigoPyme) : null, inventario: normInventario(doc?.inventario), ivaRama: normIvaRama(doc?.ci2IvaRama), pagos: normPagos(doc?.ci2Pagos), cuentasConProducto };
 }
 

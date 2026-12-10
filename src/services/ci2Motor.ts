@@ -174,8 +174,8 @@ export interface Ci2Opciones {
   consecutivoInicial: Record<string, number>;
   /** Ventas: tipo de comprobante por prefijo de la factura (la nota crédito cae al de factura si no tiene el suyo). */
   tipoPorPrefijo?: { factura: Record<string, string>; notaCredito: Record<string, string> };
-  /** Compras: cuentas que exigen Código producto y Cantidad producto en la interfaz Siigo (p. ej. DS con cuenta de inventario). Clave = código de cuenta (sin ceros iniciales), valor = { producto, cantidad }. */
-  cuentasConProducto?: Record<string, { producto: string; cantidad: number }>;
+  /** Compras: cuentas que exigen Código producto y Cantidad producto en la interfaz Siigo (p. ej. DS con cuenta de inventario). Clave = código de cuenta (sin ceros iniciales), valor = { producto, cantidad, accion? }. */
+  cuentasConProducto?: Record<string, { producto: string; cantidad: number; accion?: string }>;
 }
 
 export interface Ci2Resultado {
@@ -436,7 +436,7 @@ function armarFactura(f: Ci2FacturaInput, tipo: string, consecutivo: number, opt
       // Ventas con producto: el ingreso sale con su producto, la acción (la nota crédito la invierte) y la cantidad.
       const accionVenta = esNc ? (ventaDet?.accion === "-" ? "+" : "-") : ventaDet?.accion;
       const productoForzado = opts.cuentasConProducto?.[limpiarCuenta(cuenta)];
-      const meta: FilaSiigo | undefined = pyme ? { "Rol": "base", "IVA %": detalleIva ? pct : 0, "IVA valor": detalleIva ? redondear(g.valor) : 0, "Gravada": g.valor > 0 ? "S" : "N" } : ventaDet?.producto ? { "Código producto": ventaDet.producto, "Acción": accionVenta ?? "", "Cantidad producto": 1 } : productoForzado ? { "Código producto": productoForzado.producto, "Cantidad producto": productoForzado.cantidad } : undefined;
+      const meta: FilaSiigo | undefined = pyme ? { "Rol": "base", "IVA %": detalleIva ? pct : 0, "IVA valor": detalleIva ? redondear(g.valor) : 0, "Gravada": g.valor > 0 ? "S" : "N" } : ventaDet?.producto ? { "Código producto": ventaDet.producto, "Acción": accionVenta ?? "", "Cantidad producto": 1 } : productoForzado ? { "Código producto": productoForzado.producto, ...(productoForzado.accion != null ? { "Acción": productoForzado.accion } : {}), "Cantidad producto": productoForzado.cantidad } : undefined;
       agregarLinea(cuenta, base, natBase, descripcion, "", centroLinea, undefined, meta);
       if (rama && g.valor > 0) {
         const cuentaIva = limpiarCuenta(as.cuentasIvaRama?.[limpiarCuenta(cuenta)] ?? "") || cuentaIvaDeRama(cuenta, rama.cuentas);
