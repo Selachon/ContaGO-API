@@ -787,7 +787,7 @@ export function taxRequiredItemIndex(details: unknown): number | null {
     if (code !== "parameter_required") continue;
     const params = (Array.isArray(e?.params ?? e?.Params) ? (e?.params ?? e?.Params) : []) as unknown[];
     for (const p of params) {
-      const m = String(p).match(/items\[(\d+)\]\.tax(?:es)?\.id/i);
+      const m = String(p).match(/items\[(\d+)\]\.tax(?:es)?\b/i);
       if (m) return Number(m[1]);
     }
   }
