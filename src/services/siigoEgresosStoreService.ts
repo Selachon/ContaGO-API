@@ -49,6 +49,15 @@ export function fingerprint(companyId: string, date: string, nit: string, value:
   return `${companyId}|${String(date).slice(0, 10)}|${onlyDigits(nit)}|${Math.round(Number(value) || 0)}`;
 }
 
+// Conceptos del banco que antes se importaban como egreso: se reclasifican al leer.
+const LATE_BANK_FEE_RX = /cobro tarifa plan/i;
+
+function storedKind(d: any): MovKind {
+  const kind = (d.kind as MovKind) || "egreso";
+  if (kind === "egreso" && d.direction !== "in" && LATE_BANK_FEE_RX.test(d.description || "")) return "bank_fee";
+  return kind;
+}
+
 function mapDoc(d: any): EgresoMov {
   return {
     id: d._id.toString(),
@@ -58,7 +67,7 @@ function mapDoc(d: any): EgresoMov {
     value: Number(d.value) || 0,
     description: d.description || "",
     nit: d.nit || "",
-    kind: (d.kind as MovKind) || "egreso",
+    kind: storedKind(d),
     direction: d.direction === "in" ? "in" : "out",
     balance: d.balance == null ? null : Number(d.balance),
     status: (d.status as EgresoMovStatus) || "pending",

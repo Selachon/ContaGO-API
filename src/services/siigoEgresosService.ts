@@ -163,7 +163,7 @@ function parseDdMmYyyy(raw: unknown): string {
   return "";
 }
 
-const BANK_FEE_RX = /gravamen|4x1000|comis[ií]|manejo.*portal|cobro.*transf|cobro.*serv|cobro.*iva|iva.*serv|ajuste.*gravamen|ajuste.*grav/i;
+const BANK_FEE_RX = /gravamen|4x1000|comis[ií]|manejo.*portal|cobro.*transf|cobro.*serv|cobro.*iva|iva.*serv|ajuste.*gravamen|ajuste.*grav|cobro tarifa plan/i;
 
 function classifyKind(desc: string, dir: "in" | "out"): "ingreso" | "egreso" | "bank_fee" {
   if (dir === "out" && BANK_FEE_RX.test(desc)) return "bank_fee";
