@@ -386,6 +386,11 @@ async function resolveSupplierSiigoId(nit: string, branchOffice = 0): Promise<st
   return null;
 }
 
+/** En comprobantes, Siigo recibe UN impuesto por partida en `tax` (en facturas es `taxes[]`). */
+function toSiigoItem<T extends { taxes?: Array<{ id: number }> }>({ taxes, ...item }: T) {
+  return { ...item, ...(taxes?.length ? { tax: { id: Number(taxes[0].id) } } : {}) };
+}
+
 export async function submitEgreso(payload: EgresoPayload): Promise<unknown> {
   // Resolver ID interno de Siigo si no viene ya en el payload
   let supplier = payload.supplier;
@@ -395,10 +400,10 @@ export async function submitEgreso(payload: EgresoPayload): Promise<unknown> {
   }
 
   // Red de seguridad: redondea todos los valores a 2 decimales antes del POST.
-  const clean: EgresoPayload = {
+  const clean = {
     ...payload,
     supplier,
-    items: payload.items?.map((it) => ({ ...it, value: round2(it.value) })),
+    items: payload.items?.map((it) => toSiigoItem({ ...it, value: round2(it.value) })),
     payment: payload.payment ? { ...payload.payment, value: round2(payload.payment.value) } : undefined,
   };
   return createPaymentReceipt(clean);
@@ -458,11 +463,11 @@ export async function submitEgresoJournal(payload: EgresoJournalPayload): Promis
     document: payload.document,
     date: payload.date,
     ...(payload.number != null ? { number: Number(payload.number) } : {}),
-    items: payload.items.map((it) => ({
+    items: payload.items.map((it) => toSiigoItem({
       account: it.account,
       customer,
       ...(it.cost_center != null ? { cost_center: Number(it.cost_center) } : {}),
-      ...(it.taxes?.length ? { taxes: it.taxes } : {}),
+      taxes: it.taxes,
       description: it.description || undefined,
       value: round2(it.value),
     })),
