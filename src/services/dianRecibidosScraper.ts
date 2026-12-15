@@ -357,6 +357,77 @@ export async function fetchDocumentList(page: Page, direction: "received" | "sen
 }
 
 /** Descarga un XML y opcionalmente el PDF para un transactionId dado */
+/**
+ * Lista los recibidos desde el catálogo (catalogo-vpfe). Respaldo para las empresas cuyo listado de
+ * gratis-vpfe sale vacío aunque sí tienen documentos; el `transactionId` es el CUFE, así que la
+ * descarga sigue igual. Usa una página aparte para no sacar a `page` de gratis-vpfe.
+ */
+export async function fetchCatalogReceivedDocuments(page: Page, fromISO: string, toISO: string): Promise<RecibidoDocument[]> {
+  const catalog = await page.browser().newPage();
+  try {
+    await hardenPage(catalog);
+    catalog.setDefaultTimeout(60_000);
+    await catalog.goto("https://catalogo-vpfe.dian.gov.co/Document/Received", { waitUntil: "networkidle2", timeout: 45_000 });
+    await catalog.waitForSelector("#tableDocuments");
+
+    // Escribir en el campo no aplica el rango: hay que fijarlo en el daterangepicker.
+    const navDone = catalog.waitForNavigation({ waitUntil: "networkidle2", timeout: 20_000 }).catch(() => null);
+    await catalog.evaluate((from: string, to: string) => {
+      const $ = (window as any).jQuery;
+      const input = $("#dashboard-report-range");
+      const picker = input.data("daterangepicker");
+      if (!picker) throw new Error("El catálogo de la DIAN no mostró el filtro de fechas.");
+      picker.setStartDate(from);
+      picker.setEndDate(to);
+      input.trigger("apply.daterangepicker", picker);
+      picker.callback?.(picker.startDate, picker.endDate);
+      const btn = Array.from(document.querySelectorAll("button")).find((b) => /buscar/i.test(b.innerText));
+      if (!btn) throw new Error("El catálogo de la DIAN no mostró el botón Buscar.");
+      btn.click();
+    }, fromISO.replace(/-/g, "/"), toISO.replace(/-/g, "/")).catch((err) => { if (!esContextoDestruido(err)) throw err; });
+    await navDone;
+    // La tabla se llena por AJAX después de cargar la página: se esperan las filas (si no llegan, el rango está vacío).
+    await catalog.waitForSelector("#tableDocuments .download-document", { timeout: 30_000 }).catch(() => {});
+
+    const docs = new Map<string, RecibidoDocument>();
+    for (let pageNum = 1; pageNum <= 500; pageNum++) {
+      const rows = await catalog.evaluate(() => {
+        const headers = Array.from(document.querySelectorAll("#tableDocuments thead th")).map((th) => (th as HTMLElement).innerText.trim().toLowerCase());
+        // Sin funciones con nombre aquí dentro: con tsx (desarrollo) fallan en el navegador.
+        const [date, prefix, number, type, sender, total] = [/^fecha$/, /prefijo/, /documento/, /^tipo/, /^emisor$/, /total/]
+          .map((re) => headers.findIndex((h) => re.test(h)));
+        return Array.from(document.querySelectorAll("#tableDocuments tbody tr")).map((tr) => {
+          const cells = Array.from(tr.querySelectorAll("td")).map((td) => (td as HTMLElement).innerText.trim());
+          return {
+            transactionId: tr.querySelector(".download-document")?.getAttribute("data-id") || "",
+            docNumber: cells[number] || "", // ya incluye el prefijo
+            docType: cells[type] || "",
+            issueDate: (cells[date] || "").replace(/-/g, "/"),
+            senderName: cells[sender] || "",
+            total: cells[total] || "",
+          };
+        });
+      });
+      const before = docs.size;
+      for (const r of rows) if (r.transactionId) docs.set(r.transactionId, r);
+      if (docs.size === before) break;
+
+      const hasNext = await catalog.evaluate(() => {
+        const next = document.querySelector<HTMLElement>('button.dt-paging-button.next[aria-controls="tableDocuments"]');
+        if (!next || next.classList.contains("disabled")) return false;
+        next.click();
+        return true;
+      });
+      if (!hasNext) break;
+      await delay(800);
+      await catalog.waitForNetworkIdle({ idleTime: 1000, timeout: 30_000 }).catch(() => {});
+    }
+    return [...docs.values()].filter((d) => !/application response|n[oó]mina/i.test(d.docType));
+  } finally {
+    await catalog.close().catch(() => {});
+  }
+}
+
 export async function downloadXmlFile(
   page: Page,
   txId: string,

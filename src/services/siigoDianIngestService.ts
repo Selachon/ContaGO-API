@@ -4,7 +4,7 @@ import {
   REAL_USER_AGENT,
   closeBrowserSafely,
 } from "./dianScraper.js";
-import { authenticateAndNavigate, applyReceivedDateFilter, fetchDocumentList, downloadXmlFile, esContextoDestruido, type RecibidoDocument } from "./dianRecibidosScraper.js";
+import { authenticateAndNavigate, applyReceivedDateFilter, fetchDocumentList, downloadXmlFile, fetchCatalogReceivedDocuments, esContextoDestruido, type RecibidoDocument } from "./dianRecibidosScraper.js";
 import { processXmlBatch, type BatchItem } from "./siigoAccountingService.js";
 import { getIngestedCufes, upsertDianInvoices, getCausedInvoiceIndex } from "./siigoIngestedCufesService.js";
 import { matchesCaused } from "./siigoCausadasPlan.js";
@@ -541,7 +541,13 @@ export async function ingestNewByDateRange(opts: {
       }
 
       opts.onProgress?.({ step: "Listando documentos del mes...", current: 0, total: 0 });
-      const docs = await fetchDocumentsSplitByRange(page, opts.fechaInicio, opts.fechaFin, "received");
+      let docs = await fetchDocumentsSplitByRange(page, opts.fechaInicio, opts.fechaFin, "received");
+      if (docs.length === 0) {
+        // Algunas empresas no ven sus recibidos en gratis-vpfe aunque están en el catálogo.
+        opts.onProgress?.({ step: "Listando documentos en el catálogo DIAN...", current: 0, total: 0 });
+        docs = await fetchCatalogReceivedDocuments(page, opts.fechaInicio, opts.fechaFin);
+        console.log(`[Siigo Ingest] Catálogo ${opts.fechaInicio}..${opts.fechaFin}: ${docs.length} documento(s)`);
+      }
       const listed = docs.length;
       console.log(`[Siigo Ingest] Listado ${opts.fechaInicio}..${opts.fechaFin}: ${listed} documento(s) en total`);
 
