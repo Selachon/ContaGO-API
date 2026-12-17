@@ -183,7 +183,7 @@ router.post("/dian/ingest-listado", listadoUpload.single("listado"), async (req:
     providedCufes: cufes,
     skipCufes,
     // Por tandas: lo ya guardado se omite, así que repetir «Traer» continúa donde quedó
-    maxDocuments: 300,
+    maxDocuments: 1000,
     onProgress: (p) => { const j = jobs.get(jobId); if (j && j.status === "processing") j.progress = p; },
     isCancelled: () => isJobAborted(jobs.get(jobId)),
   })
