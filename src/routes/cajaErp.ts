@@ -51,6 +51,7 @@ import {
   getPayment,
   setPaymentItemSupport,
   getProgrammedKeys,
+  getProgrammedAmounts,
   listBancos,
   createBanco,
   updateBanco,
@@ -433,6 +434,13 @@ router.get("/payments/programmed-keys", async (req, res) => {
   res.json({ ok: true, data: await getProgrammedKeys(companyId) });
 });
 
+// Valor ya programado por factura (key → suma): habilita pagos parciales.
+router.get("/payments/programmed-amounts", async (req, res) => {
+  const companyId = await resolveCompany(req, res);
+  if (!companyId) return;
+  res.json({ ok: true, data: await getProgrammedAmounts(companyId) });
+});
+
 router.post("/payments", async (req, res) => {
   const companyId = await resolveCompany(req, res);
   if (!companyId) return;
@@ -444,6 +452,12 @@ router.post("/payments", async (req, res) => {
 router.patch("/payments/:id", async (req, res) => {
   const companyId = await resolveCompany(req, res);
   if (!companyId) return;
+  const actual = await getPayment(companyId, req.params.id);
+  if (!actual) return res.status(404).json({ ok: false, message: "Programación no encontrada." });
+  if (actual.estado !== "borrador" && req.body?.items != null)
+    return res.status(409).json({ ok: false, message: "Solo se puede editar una programación que no se haya enviado a Egresos." });
+  if (req.body?.items != null && (!Array.isArray(req.body.items) || !req.body.items.length))
+    return res.status(400).json({ ok: false, message: "La programación necesita al menos un documento." });
   const updated = await updatePayment(companyId, req.params.id, req.body || {});
   if (!updated) return res.status(404).json({ ok: false, message: "Programación no encontrada." });
   res.json({ ok: true, data: updated });

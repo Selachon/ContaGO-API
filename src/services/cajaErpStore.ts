@@ -598,6 +598,17 @@ export async function getProgrammedKeys(companyId: string): Promise<string[]> {
   return [...keys];
 }
 
+/** Valor ya programado por factura (key → suma), para permitir pagos parciales. */
+export async function getProgrammedAmounts(companyId: string): Promise<Record<string, number>> {
+  if (!companyId) return {};
+  const docs = await getDb().collection<any>(PAYMENTS).find({ companyId }, { projection: { items: 1 } }).toArray();
+  const out: Record<string, number> = {};
+  for (const d of docs) for (const it of d.items || []) {
+    if (it.kind === "invoice" && it.key) out[it.key] = (out[it.key] || 0) + Math.abs(Number(it.valor) || 0);
+  }
+  return out;
+}
+
 // ── Cuentas bancarias con saldo (para comparar caja app vs banco) ──────
 export interface Banco {
   id: string;
