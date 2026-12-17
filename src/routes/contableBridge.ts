@@ -2,12 +2,13 @@ import { Router, Request, Response } from "express";
 import multer from "multer";
 import { v4 as uuidv4 } from "uuid";
 import { requireServiceKey, serviceKeyAuth } from "../middleware/serviceKey.js";
-import { ingestNewByDateRange, type IngestResult } from "../services/siigoDianIngestService.js";
+import { ingestFromDian, ingestNewByDateRange, type IngestResult } from "../services/siigoDianIngestService.js";
 import { latestDianTokenForNit } from "../services/dianMailboxService.js";
 import { listLedgerRows, setInvoice } from "../services/facturacionService.js";
 import { TOOL_NAMES } from "../services/toolNames.js";
 import { processXmlBatch } from "../services/siigoAccountingService.js";
 import { attachJobs, isJobAborted } from "../services/jobGuard.js";
+import { extractCufesFromExcel, resolveExcelBuffer } from "../services/dianExcelCufes.js";
 import type { ProgressData } from "../types/dian.js";
 
 /**
@@ -148,6 +149,60 @@ router.get("/dian/ingest/:jobId/status", (req: Request, res: Response) => {
 });
 
 // Resultado sin los PDF (pesan mucho): solo lo necesario para registrar y causar la factura
+// Ventas: con el listado de EMITIDOS exportado de la DIAN y el token se descargan XML y PDF por CUFE (igual que Causación Interfaces 2.0).
+// El avance, el resultado y los PDF se consultan en las mismas rutas /dian/ingest/:jobId.
+const listadoUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 1 } });
+router.post("/dian/ingest-listado", listadoUpload.single("listado"), async (req: Request, res: Response) => {
+  const companyKey = String(req.body?.companyKey || "");
+  const nit = String(req.body?.nit || "").replace(/\D/g, "");
+  const tokenUrl = String(req.body?.tokenUrl || "").trim();
+  if (!companyKey || !req.file) return res.status(400).json({ ok: false, message: "Sube el listado exportado desde la DIAN (.xlsx o .zip)." });
+  if (!tokenUrl) return res.status(400).json({ ok: false, message: "Pega el enlace del token de la DIAN." });
+  const check = tokenNitCheck(tokenUrl, nit);
+  if (check) return res.status(400).json({ ok: false, message: check });
+
+  let cufes: string[];
+  let skipCufes: string[] = [];
+  try {
+    const listado = await extractCufesFromExcel(await resolveExcelBuffer(req.file));
+    if (listado.mixedDirections) return res.status(400).json({ ok: false, message: "El listado mezcla documentos emitidos y recibidos. Exporta solo los emitidos." });
+    if (listado.detectedDirection === "received") return res.status(400).json({ ok: false, message: "El listado es de documentos RECIBIDOS. Para ventas exporta el de emitidos." });
+    cufes = [...new Set(listado.cufes)];
+    skipCufes = JSON.parse(String(req.body?.skipCufes || "[]")).map(String);
+  } catch (e) {
+    return res.status(400).json({ ok: false, message: `No se pudo leer el listado: ${e instanceof Error ? e.message : e}` });
+  }
+  if (!cufes.length) return res.status(400).json({ ok: false, message: "El listado no contiene documentos válidos." });
+
+  const jobId = uuidv4();
+  jobs.set(jobId, { status: "processing", progress: { step: "Iniciando...", current: 0, total: cufes.length }, userId: "contable-service", createdAt: Date.now() });
+  ingestFromDian({
+    companyId: companyKey,
+    tokenUrl,
+    grupo: "Emitidos",
+    providedCufes: cufes,
+    skipCufes,
+    // Por tandas: lo ya guardado se omite, así que repetir «Traer» continúa donde quedó
+    maxDocuments: 300,
+    onProgress: (p) => { const j = jobs.get(jobId); if (j && j.status === "processing") j.progress = p; },
+    isCancelled: () => isJobAborted(jobs.get(jobId)),
+  })
+    .then((result) => {
+      const j = jobs.get(jobId);
+      if (!j || isJobAborted(j)) return;
+      j.status = "completed";
+      j.result = result;
+      j.progress = { step: "Completado", current: result.stats.downloaded, total: result.stats.listed };
+    })
+    .catch((err) => {
+      const j = jobs.get(jobId);
+      if (!j || isJobAborted(j)) return;
+      j.status = "error";
+      j.error = err instanceof Error ? err.message : "Error en la descarga desde la DIAN";
+    });
+  res.json({ ok: true, jobId, documentos: cufes.length });
+});
+
 router.get("/dian/ingest/:jobId/result", (req: Request, res: Response) => {
   const j = jobs.get(req.params.jobId);
   if (!j) return res.status(404).json({ ok: false, message: "Proceso no encontrado." });
