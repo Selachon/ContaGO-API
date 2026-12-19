@@ -1,5 +1,5 @@
 /**
- * Parser de extractos bancarios en PDF (Bancolombia / Itaú), con contraseña.
+ * Parser de extractos bancarios en PDF (Bancolombia, Itaú, Nequi, AV Villas y otros), con contraseña.
  *
  * Decisión de diseño clave: el extracto es un sistema contable cerrado, así que
  * NO confiamos ciegamente en el parseo: se VERIFICA matemáticamente.
@@ -60,10 +60,10 @@ const TOL = 1; // tolerancia en pesos para el cuadre
 const num = (s: unknown): number => Number(String(s ?? "").replace(/[^\d.-]/g, ""));
 
 const FEE_RX =
-  /4\s*x\s*1\.?000|gmf|gravamen|rendimientos financ|cobro transf|manejo portal|cobro serv disp|davipl|impto gobierno|cargo por impuesto|correccion impto|impuesto trans|impuesto al valor agregado|\biva\b|comisi|comtransferencia|cuota (de )?(plan|manejo)|manejo tarj|inter[eé]s|intereses|seguro de vida|cobro tarifa plan|^servicio\b/i;
+  /4\s*x\s*1\.?000|gmf|gravamen|rendimientos financ|cobro transf|manejo portal|cobro serv disp|davipl|impto gobierno|cargo por impuesto|correccion impto|impuesto trans|impuesto al valor agregado|\biva\b|i\.v\.a|comisi|comtransferencia|cuota (de )?(plan|manejo)|manejo tarj|inter[eé]s|intereses|seguro de vida|cobro tarifa plan|^servicio\b/i;
 
 // ─── Extracción de texto del PDF (líneas reconstruidas por coordenada Y) ──
-async function extractLines(buffer: Buffer, password?: string): Promise<string[][]> {
+async function extractLines(buffer: Buffer, password?: string, yTol = 0): Promise<string[][]> {
   const data = new Uint8Array(buffer);
   let doc: any;
   try {
@@ -85,7 +85,9 @@ async function extractLines(buffer: Buffer, password?: string): Promise<string[]
     const content = await page.getTextContent();
     const rows = new Map<number, { x: number; s: string }[]>();
     for (const it of content.items as any[]) {
-      const y = Math.round(it.transform[5]);
+      let y = Math.round(it.transform[5]);
+      // Con tolerancia, las celdas desfasadas unos puntos caen en la misma fila.
+      if (yTol) y = [...rows.keys()].find((k) => Math.abs(k - y) <= yTol) ?? y;
       if (!rows.has(y)) rows.set(y, []);
       rows.get(y)!.push({ x: it.transform[4], s: it.str });
     }
@@ -109,6 +111,10 @@ async function extractLines(buffer: Buffer, password?: string): Promise<string[]
 function detectBank(pages: string[][]): string {
   const allText = pages.flat().join(" ").toLowerCase();
   const head = allText; // reutilizamos allText para los checks de encabezado también
+  // Nequi y AV Villas primero, por marcadores propios de su plantilla: sus movimientos
+  // pueden mencionar otros bancos (y el pie de Nequi trae "bancolombia.com").
+  if (allText.includes("extracto de cuenta de ahorro de:")) return "nequi";
+  if (/rentavillas|avvillas\.com\.co/.test(allText)) return "avvillas";
   // Banco de Bogotá primero: su pie siempre contiene "bancodebogota.com", pero sus
   // movimientos mencionan "BANCO DAVIVIENDA" en transferencias entrantes, lo que
   // dispararía una detección falsa si se verifica davivienda antes.
@@ -634,6 +640,55 @@ function parseBancoCajaSocial(pages: string[][]): { raws: RawMov[]; opening: num
   return { raws, opening, declared: { credits, debits }, closing };
 }
 
+// ─── Nequi: "DD/MM/YYYY DESCRIPCIÓN $VALOR(±) $SALDO" ─────────────────────
+// Las filas vienen de la más reciente a la más antigua.
+function parseNequi(pages: string[][]): { raws: RawMov[]; opening: number | null; declared: { credits: number | null; debits: number | null }; closing: number | null } {
+  const all = pages.flat();
+  const findMoney = (rx: RegExp): number | null => {
+    for (const l of all) { const m = l.match(rx); if (m) return num(m[1]); }
+    return null;
+  };
+  const opening = findMoney(/Saldo anterior\s+\$(-?[\d,]*\.\d{2})/i);
+  const credits = findMoney(/Total abonos\s+\$(-?[\d,]*\.\d{2})/i);
+  const debits = findMoney(/Total cargos\s+\$(-?[\d,]*\.\d{2})/i);
+  const closing = findMoney(/Saldo actual\s+\$(-?[\d,]*\.\d{2})/i);
+
+  const rowRx = /^(\d{2})\/(\d{2})\/(\d{4})\s+(.+?)\s+\$(-?[\d,]*\.\d{2})\s+\$(-?[\d,]*\.\d{2})$/;
+  const raws: RawMov[] = [];
+  for (const line of all) {
+    const m = line.match(rowRx);
+    if (!m) continue;
+    const [, dd, mm, yyyy, desc, valueStr, balanceStr] = m;
+    raws.push({ date: `${yyyy}-${mm}-${dd}`, description: desc.trim(), value: Math.abs(num(valueStr)), balance: num(balanceStr) });
+  }
+  return { raws: raws.reverse(), opening, declared: { credits, debits }, closing };
+}
+
+// ─── Banco AV Villas: "YYYY/MM/DD DETALLE $VALOR $SALDO" ───────────────────
+// El valor no trae signo: la dirección la da el cambio de saldo.
+function parseAvVillas(pages: string[][]): { raws: RawMov[]; opening: number | null; declared: { credits: number | null; debits: number | null }; closing: number | null } {
+  const all = pages.flat();
+  const findMoney = (rx: RegExp): number | null => {
+    for (const l of all) { const m = l.match(rx); if (m) return num(m[1]); }
+    return null;
+  };
+  const opening = findMoney(/Saldo Inicial\s+\$\s*(-?[\d,]*\.\d{2})/i);
+  const credits = findMoney(/Movimiento cr[eé]dito:?\s+\$\s*([\d,]*\.\d{2})/i);
+  const debits = findMoney(/Movimiento d[eé]bito:?\s+\$\s*([\d,]*\.\d{2})/i);
+  const closing = findMoney(/Saldo final per[ií]odo\s+\$\s*(-?[\d,]*\.\d{2})/i);
+
+  // Sin anclar al final: el recuadro publicitario lateral puede caer en la misma línea.
+  const rowRx = /(?:^|\s)(\d{4})\/(\d{2})\/(\d{2})\s+(.+?)\s+\$([\d,]*\.\d{2})\s+\$(-?[\d,]*\.\d{2})/;
+  const raws: RawMov[] = [];
+  for (const line of all) {
+    const m = line.match(rowRx);
+    if (!m) continue;
+    const [, yyyy, mm, dd, desc, valueStr, balanceStr] = m;
+    raws.push({ date: `${yyyy}-${mm}-${dd}`, description: desc.trim(), value: num(valueStr), balance: num(balanceStr) });
+  }
+  return { raws, opening, declared: { credits, debits }, closing };
+}
+
 // ─── Clasificación + motor de cuadre ─────────────────────────────────────
 function classifyAndReconcile(
   raws: RawMov[],
@@ -702,11 +757,13 @@ function classifyAndReconcile(
 
 /** Parsea un extracto bancario en PDF y devuelve movimientos + cuadre. */
 export async function parseBankPdf(buffer: Buffer, password?: string): Promise<ParsedStatement> {
+  // extractLines entrega el buffer a pdf.js, que lo puede vaciar: se guarda una copia.
+  const copia = Buffer.from(buffer);
   const pages = await extractLines(buffer, password);
   const bank = detectBank(pages);
   if (bank === "desconocido") {
     throw new StatementError(
-      "No reconozco el banco de este extracto (por ahora: Bancolombia, Itaú, Occidente, Banco de Bogotá, Davivienda, BBVA, Banco Caja Social). Sube el Excel de movimientos.",
+      "No reconozco el banco de este extracto (por ahora: Bancolombia, Itaú, Occidente, Banco de Bogotá, Davivienda, BBVA, Banco Caja Social, Nequi, AV Villas). Sube el Excel de movimientos.",
       422,
       "bank_unsupported"
     );
@@ -726,6 +783,9 @@ export async function parseBankPdf(buffer: Buffer, password?: string): Promise<P
     : bank === "davivienda" ? parseDavivienda(pages)
     : bank === "bbva" ? parseBBVA(pages)
     : bank === "cajasocial" ? parseBancoCajaSocial(pages)
+    : bank === "nequi" ? parseNequi(pages)
+    // AV Villas desfasa las columnas de una misma fila: se relee con tolerancia.
+    : bank === "avvillas" ? parseAvVillas(await extractLines(copia, password, 2))
     : parseItau(pages);
   const { movements, reconciliation } = classifyAndReconcile(parsed.raws, parsed.opening, parsed.declared, parsed.closing);
   return { bank, movements, reconciliation };
