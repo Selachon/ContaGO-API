@@ -102,8 +102,19 @@ export async function getSuspendedTools(userId: string): Promise<SuspendedTool[]
   const db = getDb();
   const user = await db.collection<any>("users").findOne({ _id: oid }, { projection: { password_hash: 0, google_drive: 0, google_drives: 0 } });
   if (!user) return [];
-  const companies = await db.collection<any>("siigoCompanies").find({ ownerUserId: userId }, { projection: { subscriptions: 1 } }).toArray();
-  const list = suspendedToolsOf(user, companies);
+  let list: SuspendedTool[];
+  if (user.linkedToUserId) {
+    // Usuario adicional: vigente solo mientras la misma herramienta del principal lo esté (y su cuenta no esté suspendida)
+    const principal = await db.collection<any>("users").findOne({ _id: new ObjectId(String(user.linkedToUserId)) }, { projection: { status: 1 } });
+    const ptools = principal && principal.status !== "suspended" ? await getSuspendedTools(String(user.linkedToUserId)) : null;
+    const byPrincipal = new Map((ptools || []).map((t) => [t.toolId, t]));
+    list = (user.purchasedTools || [])
+      .filter((t: string) => !ptools || byPrincipal.has(t))
+      .map((t: string) => byPrincipal.get(t) ?? { toolId: t, end: "", suspendedFrom: "" });
+  } else {
+    const companies = await db.collection<any>("siigoCompanies").find({ ownerUserId: userId }, { projection: { subscriptions: 1 } }).toArray();
+    list = suspendedToolsOf(user, companies);
+  }
   cache.set(userId, { at: Date.now(), list });
   return list;
 }

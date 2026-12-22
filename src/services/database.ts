@@ -66,6 +66,8 @@ interface UserRecord {
   purchasedTools: string[];
   nits: string[];
   status?: "active" | "suspended";
+  /** Usuario adicional: su acceso depende de que las mismas herramientas del usuario principal sigan vigentes. */
+  linkedToUserId?: string;
   force_password_change?: boolean;
   survey?: { at: string; answered: boolean };
   created_at: string;
@@ -438,6 +440,7 @@ export async function getUserDemoAccess(userId: string): Promise<DemoAccess | nu
 // ============================================
 
 export interface UserExtras {
+  linkedToUserId?: string;
   role?: UserRole;
   demo?: DemoAccess;
   phone?: string;
