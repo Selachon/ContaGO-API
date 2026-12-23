@@ -245,6 +245,9 @@ export interface ConfigSiigoPyme {
   centros: { centro: number; subcentro: number; nombre: string }[];
   /** Comprobantes (letra-código, ej. "P-1", "L-8") entre los que se elige al causar; vacío = solo el de la empresa. */
   comprobantes: string[];
+  /** Forma de pago (código) y centro ("centro/subcentro") que se asignan solos a toda factura que no traiga los suyos. */
+  formaPagoDefecto?: number;
+  centroDefecto?: string;
 }
 const entero = (v: unknown, def = 0) => {
   const n = Math.trunc(Number(String(v ?? "").replace(/\D/g, "")));
@@ -259,10 +262,13 @@ const normPyme = (v: any): ConfigSiigoPyme => {
     })
     .filter((f: { nombre: string; codigo: number }) => f.nombre && f.codigo >= 0 && !vistos.has(f.codigo) && vistos.add(f.codigo));
   const comprobantes = [...new Set((Array.isArray(v?.comprobantes) ? v.comprobantes : String(v?.comprobantes ?? "").split(/[,\s;]+/)).map((c: unknown) => String(c ?? "").trim().toUpperCase()).filter((c: string) => /^[A-Z]-\d+$/.test(c)))] as string[];
+  const fp = entero(v?.formaPagoDefecto, -1);
+  const formaPagoDefecto = formasPago.some((f: { codigo: number }) => f.codigo === fp) ? fp : undefined;
+  const centroDefecto = /^\d+\/\d+$/.test(String(v?.centroDefecto ?? "").trim()) ? String(v.centroDefecto).trim() : "";
   const centros = (Array.isArray(v?.centros) ? v.centros : [])
     .map((c: any) => ({ centro: entero(c?.centro), subcentro: entero(c?.subcentro), nombre: String(c?.nombre ?? "").trim() }))
     .filter((c: { centro: number }) => c.centro > 0);
-  return { vendedor: entero(v?.vendedor), diasVencimiento: v?.diasVencimiento === undefined ? 30 : entero(v.diasVencimiento, 30), formasPago, cuentaIvaAsumido: String(v?.cuentaIvaAsumido ?? "521570").replace(/\D/g, ""), centros, comprobantes };
+  return { vendedor: entero(v?.vendedor), diasVencimiento: v?.diasVencimiento === undefined ? 30 : entero(v.diasVencimiento, 30), formasPago, cuentaIvaAsumido: String(v?.cuentaIvaAsumido ?? "521570").replace(/\D/g, ""), centros, comprobantes, ...(formaPagoDefecto !== undefined ? { formaPagoDefecto } : {}), ...(centroDefecto ? { centroDefecto } : {}) };
 };
 
 const normWo = (v: any): ConfigWorldOffice => ({
@@ -830,7 +836,13 @@ export async function updateEmpresa(
   if (patch.siigoPyme !== undefined) {
     // Quien guarda sin indicar los comprobantes disponibles (otras pantallas) no debe borrarlos.
     const sinComprobantes = !("comprobantes" in (patch.siigoPyme as object));
-    set.siigoPyme = normPyme(sinComprobantes ? { ...patch.siigoPyme, comprobantes: (await getConfigSiigoPyme(empresaId)).comprobantes } : patch.siigoPyme);
+    const sinDefectos = !("formaPagoDefecto" in (patch.siigoPyme as object)) && !("centroDefecto" in (patch.siigoPyme as object));
+    const actualPyme = sinComprobantes || sinDefectos ? await getConfigSiigoPyme(empresaId) : null;
+    set.siigoPyme = normPyme({
+      ...patch.siigoPyme,
+      ...(sinComprobantes ? { comprobantes: actualPyme!.comprobantes } : {}),
+      ...(sinDefectos ? { formaPagoDefecto: actualPyme!.formaPagoDefecto, centroDefecto: actualPyme!.centroDefecto } : {}),
+    });
   }
   if (patch.comprobantes !== undefined) set.comprobantes = normComprobantes(patch.comprobantes);
   if (patch.consecutivos !== undefined && patch.consecutivos && typeof patch.consecutivos === "object") {

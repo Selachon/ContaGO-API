@@ -285,6 +285,9 @@ function opcionesInc(rows: Record<string, unknown>[], venta: boolean): Record<st
 function efectiva(f: Ci2Factura, sug?: Ci2Asignacion, glob: Ci2CuentasGlobales = {}, pyme: ConfigSiigoPyme | null = null): Ci2Asignacion {
   const a: Ci2Asignacion = { ...ASIG_VACIA, ...(sug || {}), ...f.asignacion };
   if (pyme) {
+    // Predeterminados de la empresa: solo rellenan lo que la factura no trae.
+    if (!String(a.formaPagoCodigo ?? "").trim() && pyme.formaPagoDefecto !== undefined) a.formaPagoCodigo = String(pyme.formaPagoDefecto);
+    if (!String(a.centroCostos ?? "").trim() && pyme.centroDefecto) a.centroCostos = pyme.centroDefecto;
     // Siigo Pyme: la cuenta por pagar es la que Siigo Pyme relaciona con la forma de pago elegida en la factura.
     const forma = pyme.formasPago.find((x) => String(x.codigo) === String(a.formaPagoCodigo ?? "").trim());
     if (forma?.cuenta) a.cuentaPorPagar = forma.cuenta;
