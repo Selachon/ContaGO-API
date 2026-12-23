@@ -217,15 +217,18 @@ export function cuentaIvaMayor(as: Pick<Ci2Asignacion, "cuentasIvaMayor">, posib
 
 const texto = (v: unknown) => (v === null || v === undefined ? "" : String(v));
 
+/** Cuentas de IVA descontable de Siigo Pyme: 240802/240803 (plan estándar) o 240810, 240835 (compras) y 240815 (servicios) en planes con otra numeración. */
+const PREFIJOS_IVA_COMPRAS = ["240802", "240810", "240835"];
+const PREFIJOS_IVA_SERVICIOS = ["240803", "240815"];
 /** `cuentaElegida`: Siigo Pyme tiene varias cuentas por tarifa; se usa la fila de la cuenta que se escogió en la factura. `prefijoCuenta`: solo filas cuya cuenta empiece así (IVA de compras o de servicios). */
-function buscarImpuesto(impuestos: FilaImpuesto[], tipo: string, tarifa: number, columna = "Compras", cuentaElegida = "", prefijoCuenta = ""): Ci2Impuesto {
+function buscarImpuesto(impuestos: FilaImpuesto[], tipo: string, tarifa: number, columna = "Compras", cuentaElegida = "", prefijoCuenta: string | string[] = ""): Ci2Impuesto {
   const tipoU = tipo.toUpperCase().trim();
   const objetivo = redondear4(tarifa);
   const elegida = limpiarCuenta(cuentaElegida);
   const fila = impuestos.find((r) => {
     if (redondear4(toNumero(r["Tarifa"])) !== objetivo) return false;
     if (elegida && limpiarCuenta(r[columna]) !== elegida) return false;
-    if (prefijoCuenta && !limpiarCuenta(r[columna]).startsWith(prefijoCuenta)) return false;
+    if (prefijoCuenta.length && ![prefijoCuenta].flat().some((p) => limpiarCuenta(r[columna]).startsWith(p))) return false;
     if (tipoU === "INC") return texto(r["Nombre"]).toUpperCase().includes("IMPOCONSUMO");
     return texto(r["Tipo de impuesto"]).toUpperCase().includes(tipoU);
   });
@@ -469,7 +472,7 @@ function armarFactura(f: Ci2FacturaInput, tipo: string, consecutivo: number, opt
         agregarLinea(exigirCuenta(opts.pyme!.cuentaIvaAsumido, "Cuenta de IVA asumido", "El IVA va como asumido."), ag.iva.get(t)!, natBase, `IVA${t} ASUMIDO ${descripcion}`, "", "", baseTarifa, { "Rol": "iva" });
         continue;
       }
-      const impP = buscarImpuesto(opts.impuestos, "IVA", t, colCuenta, "", trat === "compras" ? "240802" : "240803");
+      const impP = buscarImpuesto(opts.impuestos, "IVA", t, colCuenta, "", trat === "compras" ? PREFIJOS_IVA_COMPRAS : PREFIJOS_IVA_SERVICIOS);
       agregarLinea(impP.cuenta, ag.iva.get(t)!, natBase, `IVA${t} ${descripcion}`, impP.codigo, "", baseTarifa, { "Rol": "iva" });
       continue;
     }

@@ -1121,10 +1121,14 @@ export function tablaImpuestosPyme(cuentas: CuentaPuc[]): Tabla {
   // Se dejan fuera las cuentas que no son de compras locales: devoluciones, régimen simple, extranjeros, nómina y CREE.
   const noAplica = /\bRS\b|\bDEV\b|DEVOLUCION|EXTRANJERO|EXTERIOR|SALARIO|EMPLD|EMPLEADOS|ASIMULAN|CREE|SIMPLIFICAD|ANTICIPO|GENERAD/i;
   // Planes con la numeración estándar (2365/2367/2368, IVA descontable 2408xx) o la de Siigo Pyme (2465/2467/2468, 240802/240803).
-  const esIva = (c: CuentaPuc) => c.codigo.startsWith("240802") || c.codigo.startsWith("240803") || (c.codigo.startsWith("2408") && /DESCONTABLE|COMPRAS/i.test(c.nombre));
+  const esIva = (c: CuentaPuc) => c.codigo.startsWith("240802") || c.codigo.startsWith("240803") || (c.codigo.startsWith("2408") && /D[E]?SCONTABLE|COMPRAS/i.test(c.nombre));
+  // Cuentas de IVA descontable (el nombre puede traer la tarifa vieja, «DEL 16%»): 5% si el nombre lo dice, si no 19%.
+  const ivaDescontable = (c: CuentaPuc) => /^2408(10|15|35)/.test(c.codigo) && /D[E]?SCONTABLE/i.test(c.nombre) && !/DEVOLUCION|SIMPLIFICADO/i.test(c.nombre);
+  const tarifaIva = (c: CuentaPuc) => (/\b5\s*%/.test(c.nombre) ? 5 : 19);
   // Si la columna «% Ret» viene vacía, la tarifa se toma del nombre de la cuenta («RETENCION COMPRAS 3.5%»).
   const tarifaDe = (c: CuentaPuc) => c.tarifa && c.tarifa > 0 ? c.tarifa : Number(/([\d]+(?:[.,]\d+)?)\s*%/.exec(c.nombre)?.[1]?.replace(",", ".")) || 0;
   for (const c of cuentas) {
+    if (ivaDescontable(c)) { agregar("IVA", tarifaIva(c), c); continue; }
     const tarifa = tarifaDe(c);
     if (!(tarifa > 0) || noAplica.test(c.nombre) || !/^2[34]/.test(c.codigo)) continue;
     if (esIva(c)) agregar("IVA", tarifa, c);
