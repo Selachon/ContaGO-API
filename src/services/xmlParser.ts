@@ -814,6 +814,7 @@ function extractLineItems(invoice: any): InvoiceLineItem[] {
       let incAmount = 0;
       let incPercent = 0;
       let taxableBase = 0; // base gravable (TaxableAmount), prioriza la del IVA
+      let taxedIvaBase = 0; // suma de las bases de IVA que sí liquidan impuesto
 
       // Mapa para acumular todos los impuestos dinámicamente
       const taxesMap = new Map<string, TaxDetail>();
@@ -845,6 +846,8 @@ function extractLineItems(invoice: any): InvoiceLineItem[] {
             ivaAmount += taxAmount;
             ivaPercent = taxPercent || ivaPercent;
             if (subTaxableBase > 0) taxableBase = subTaxableBase; // base gravable del IVA (neta de descuentos)
+            // Una línea puede traer varios subtotales de IVA (p. ej. cerveza: 19 % y 0 %)
+            if (taxAmount > 0) taxedIvaBase += subTaxableBase;
           } else if (normalizedId === "4") {
             incAmount += taxAmount;
             incPercent = taxPercent || incPercent;
@@ -869,6 +872,9 @@ function extractLineItems(invoice: any): InvoiceLineItem[] {
           }
         }
       }
+
+      // Si hay IVA liquidado, la base es solo la de los subtotales que lo liquidan (la parte al 0 % queda por fuera)
+      if (taxedIvaBase > 0) taxableBase = Math.round(taxedIvaBase * 100) / 100;
 
       // Convertir el mapa a array ordenado
       const taxes = Array.from(taxesMap.values()).sort((a, b) => {
