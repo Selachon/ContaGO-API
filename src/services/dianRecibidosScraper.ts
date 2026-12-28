@@ -357,6 +357,72 @@ export async function fetchDocumentList(page: Page, direction: "received" | "sen
 }
 
 /** Descarga un XML y opcionalmente el PDF para un transactionId dado */
+/** Total que la tabla dice tener ("… de 1.172 registros"); 0 si no lo muestra. */
+async function catalogTotal(page: Page): Promise<number> {
+  const text = await page.evaluate(() => document.querySelector("#tableDocuments_info, .dt-info, .dataTables_info")?.textContent || "");
+  const m = text.match(/\s(?:de|of)\s+([\d.,]+)/i);
+  return m ? Number(m[1].replace(/[.,]/g, "")) : 0;
+}
+
+/**
+ * Recorre todas las páginas de la tabla del catálogo. Falla si no logra leer tantos documentos como
+ * anuncia la tabla: una lista parcial pasaría por un mes completo sin que nadie lo note.
+ */
+export async function collectCatalogRows(page: Page, pageTimeoutMs = 30_000): Promise<Map<string, RecibidoDocument>> {
+  // Menos páginas que recorrer (100 por página si la tabla lo permite).
+  const select = await page.$("select[name='tableDocuments_length'], #tableDocuments_length select, .dt-length select");
+  if (select) {
+    await select.select("100");
+    await delay(800);
+    await page.waitForNetworkIdle({ idleTime: 1000, timeout: pageTimeoutMs }).catch(() => {});
+  }
+
+  const docs = new Map<string, RecibidoDocument>();
+  for (let pageNum = 1; pageNum <= 500; pageNum++) {
+    const rows = await page.evaluate(() => {
+      const headers = Array.from(document.querySelectorAll("#tableDocuments thead th")).map((th) => (th as HTMLElement).innerText.trim().toLowerCase());
+      // Sin funciones con nombre aquí dentro: con tsx (desarrollo) fallan en el navegador.
+      const [date, prefix, number, type, sender, total] = [/^fecha$/, /prefijo/, /documento/, /^tipo/, /^emisor$/, /total/]
+        .map((re) => headers.findIndex((h) => re.test(h)));
+      return Array.from(document.querySelectorAll("#tableDocuments tbody tr")).map((tr) => {
+        const cells = Array.from(tr.querySelectorAll("td")).map((td) => (td as HTMLElement).innerText.trim());
+        return {
+          transactionId: tr.querySelector(".download-document")?.getAttribute("data-id") || "",
+          docNumber: cells[number] || "", // ya incluye el prefijo
+          docType: cells[type] || "",
+          issueDate: (cells[date] || "").replace(/-/g, "/"),
+          senderName: cells[sender] || "",
+          total: cells[total] || "",
+        };
+      });
+    });
+    for (const r of rows) if (r.transactionId) docs.set(r.transactionId, r);
+
+    const hasNext = await page.evaluate(() => {
+      const next = document.querySelector<HTMLElement>('button.dt-paging-button.next[aria-controls="tableDocuments"]');
+      if (!next || next.classList.contains("disabled")) return false;
+      next.click();
+      return true;
+    });
+    if (!hasNext) break;
+    // La página siguiente llega por AJAX: se espera a que aparezcan filas distintas, no un tiempo fijo.
+    const changed = await page.waitForFunction(
+      (seen: string[]) => Array.from(document.querySelectorAll("#tableDocuments tbody .download-document"))
+        .some((el) => !seen.includes(el.getAttribute("data-id") || "")),
+      { timeout: pageTimeoutMs },
+      [...docs.keys()],
+    ).then(() => true).catch(() => false);
+    if (!changed) break;
+  }
+
+  const total = await catalogTotal(page);
+  console.log(`[Catálogo DIAN] ${docs.size} de ${total || "?"} documento(s) leídos`);
+  if (total > docs.size) {
+    throw new Error(`La DIAN anuncia ${total} documentos y solo se pudieron leer ${docs.size}. Intenta de nuevo o usa el modo con listado.`);
+  }
+  return docs;
+}
+
 /**
  * Lista los recibidos desde el catálogo (catalogo-vpfe). Respaldo para las empresas cuyo listado de
  * gratis-vpfe sale vacío aunque sí tienen documentos; el `transactionId` es el CUFE, así que la
@@ -389,39 +455,7 @@ export async function fetchCatalogReceivedDocuments(page: Page, fromISO: string,
     // La tabla se llena por AJAX después de cargar la página: se esperan las filas (si no llegan, el rango está vacío).
     await catalog.waitForSelector("#tableDocuments .download-document", { timeout: 30_000 }).catch(() => {});
 
-    const docs = new Map<string, RecibidoDocument>();
-    for (let pageNum = 1; pageNum <= 500; pageNum++) {
-      const rows = await catalog.evaluate(() => {
-        const headers = Array.from(document.querySelectorAll("#tableDocuments thead th")).map((th) => (th as HTMLElement).innerText.trim().toLowerCase());
-        // Sin funciones con nombre aquí dentro: con tsx (desarrollo) fallan en el navegador.
-        const [date, prefix, number, type, sender, total] = [/^fecha$/, /prefijo/, /documento/, /^tipo/, /^emisor$/, /total/]
-          .map((re) => headers.findIndex((h) => re.test(h)));
-        return Array.from(document.querySelectorAll("#tableDocuments tbody tr")).map((tr) => {
-          const cells = Array.from(tr.querySelectorAll("td")).map((td) => (td as HTMLElement).innerText.trim());
-          return {
-            transactionId: tr.querySelector(".download-document")?.getAttribute("data-id") || "",
-            docNumber: cells[number] || "", // ya incluye el prefijo
-            docType: cells[type] || "",
-            issueDate: (cells[date] || "").replace(/-/g, "/"),
-            senderName: cells[sender] || "",
-            total: cells[total] || "",
-          };
-        });
-      });
-      const before = docs.size;
-      for (const r of rows) if (r.transactionId) docs.set(r.transactionId, r);
-      if (docs.size === before) break;
-
-      const hasNext = await catalog.evaluate(() => {
-        const next = document.querySelector<HTMLElement>('button.dt-paging-button.next[aria-controls="tableDocuments"]');
-        if (!next || next.classList.contains("disabled")) return false;
-        next.click();
-        return true;
-      });
-      if (!hasNext) break;
-      await delay(800);
-      await catalog.waitForNetworkIdle({ idleTime: 1000, timeout: 30_000 }).catch(() => {});
-    }
+    const docs = await collectCatalogRows(catalog);
     return [...docs.values()].filter((d) => !/application response|n[oó]mina/i.test(d.docType));
   } finally {
     await catalog.close().catch(() => {});
