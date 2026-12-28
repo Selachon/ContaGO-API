@@ -2,7 +2,7 @@ import { clearSuspensionCache } from "./subscriptionExpiry.js";
 import { ObjectId } from "mongodb";
 import { getDb } from "./database.js";
 import { encryptSecret, decryptSecret } from "./secretCrypto.js";
-import { runWithSiigoCompany, authenticateWithSiigo, type SiigoContext } from "./siigoService.js";
+import { invalidateSiigoToken, verifySiigoCredentials, type SiigoContext } from "./siigoService.js";
 
 const COMPANIES = "siigoCompanies";
 
@@ -550,7 +550,7 @@ export async function createCompany(
     accessKey: cleanKey,
   };
   try {
-    await runWithSiigoCompany(probe, () => authenticateWithSiigo());
+    await verifySiigoCredentials(probe);
   } catch (e) {
     throw new Error(
       `Las credenciales no autenticaron con Siigo: ${e instanceof Error ? e.message : "error"}`
@@ -570,6 +570,31 @@ export async function createCompany(
   if (toolIds?.length) doc.toolIds = toolIds;
   const res = await db.collection<any>(COMPANIES).insertOne(doc);
   return { id: res.insertedId.toString(), name: cleanName, username: cleanUser, nit: cleanNit, ownerUserId: owner, sharedWith: [], toolIds: toolIds || [], subscriptions: {} };
+}
+
+/** Reemplaza usuario API y access key de una empresa, solo si Siigo los acepta. */
+export async function updateCompanyCredentials(companyId: string, username: string, accessKey: string): Promise<string> {
+  const cleanUser = String(username || "").trim();
+  const cleanKey = String(accessKey || "").trim();
+  if (!cleanUser || !cleanKey) throw new Error("Usuario API y access key son obligatorios.");
+
+  const ctx = await getCompanyContext(companyId);
+  if (!ctx) throw new Error("Empresa Siigo no encontrada.");
+
+  const db = getDb();
+  const oid = new ObjectId(companyId);
+  if (cleanUser !== ctx.username) {
+    const dup = await db.collection<any>(COMPANIES).findOne({ username: cleanUser, _id: { $ne: oid } });
+    if (dup) throw new Error(`Ya existe otra empresa con el usuario ${cleanUser}.`);
+  }
+
+  await verifySiigoCredentials({ ...ctx, username: cleanUser, accessKey: cleanKey });
+  await db.collection<any>(COMPANIES).updateOne(
+    { _id: oid },
+    { $set: { username: cleanUser, accessKeyEnc: encryptSecret(cleanKey) } }
+  );
+  invalidateSiigoToken(companyId);
+  return cleanUser;
 }
 
 export async function deleteCompany(id: string): Promise<boolean> {

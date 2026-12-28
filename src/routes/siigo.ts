@@ -43,6 +43,8 @@ import {
   runWithSiigoCompany,
   enterSiigoCompany,
   SiigoError,
+  isSiigoCredentialError,
+  verifySiigoCredentials,
 } from "../services/siigoService.js";
 import {
   listCompanies,
@@ -58,6 +60,7 @@ import {
   deleteCompany,
   getCompanyContext,
   setCompanyNit,
+  updateCompanyCredentials,
   updateCompanySettings,
   normalizeNit,
   shareCompany,
@@ -185,7 +188,14 @@ function friendlySiigoMessage(details: unknown): string | null {
   return null;
 }
 
+const SIIGO_DISCONNECTED_CODE = "siigo_disconnected";
+const SIIGO_DISCONNECTED_MESSAGE = "Siigo rechazó las credenciales de esta empresa. Reconecta la API para continuar.";
+
 function handleSiigoError(res: Response, error: unknown): Response {
+  // 422 y no 401: el 401 se confunde con la sesión del portal.
+  if (isSiigoCredentialError(error)) {
+    return res.status(422).json({ ok: false, source: "siigo", code: SIIGO_DISCONNECTED_CODE, message: SIIGO_DISCONNECTED_MESSAGE });
+  }
   if (error instanceof SiigoError) {
     const friendly = friendlySiigoMessage(error.details);
     if (friendly) {
@@ -752,6 +762,44 @@ export function createSiigoRouter(authMiddleware: RequestHandler = requireIntegr
         ok: false,
         message: error instanceof Error ? error.message : "Error actualizando la empresa",
       });
+    }
+  });
+
+  // Comprueba contra Siigo (sin token cacheado) que la API de la empresa siga conectada.
+  router.get("/companies/:id/connection", async (req: Request, res: Response) => {
+    try {
+      if (req.integrationAuthMode === "jwt") {
+        const userId = req.user?.userId;
+        const allowed = userId ? await userCanAccessCompany(req.params.id, userId) : false;
+        if (!allowed) return res.status(403).json({ ok: false, code: "forbidden", message: "No tienes acceso a esta empresa." });
+      }
+      const ctx = await getCompanyContext(req.params.id);
+      if (!ctx) return res.status(404).json({ ok: false, message: "Empresa Siigo no encontrada." });
+      await verifySiigoCredentials(ctx);
+      return res.json({ ok: true, data: { connected: true } });
+    } catch (error) {
+      return handleSiigoError(res, error);
+    }
+  });
+
+  router.patch("/companies/:id/credentials", async (req: Request, res: Response) => {
+    try {
+      if (req.integrationAuthMode === "jwt" && !req.user?.isAdmin) {
+        const userId = req.user?.userId;
+        const owns = userId ? await userOwnsCompany(req.params.id, userId) : false;
+        if (!owns) {
+          return res.status(403).json({ ok: false, code: "forbidden", message: "Solo el dueño de la empresa puede actualizar las credenciales." });
+        }
+      }
+      const { username, accessKey } = req.body || {};
+      const saved = await updateCompanyCredentials(req.params.id, username, accessKey);
+      return res.json({ ok: true, data: { id: req.params.id, username: saved } });
+    } catch (error) {
+      if (isSiigoCredentialError(error)) {
+        return res.status(422).json({ ok: false, code: SIIGO_DISCONNECTED_CODE, message: "Siigo no aceptó esos datos. Revisa el usuario API y copia de nuevo el access key." });
+      }
+      if (error instanceof SiigoError) return handleSiigoError(res, error);
+      return res.status(400).json({ ok: false, message: error instanceof Error ? error.message : "Error actualizando las credenciales" });
     }
   });
 

@@ -402,6 +402,29 @@ export function getSiigoIntegrationHealth(): {
   };
 }
 
+/** True si el error es Siigo rechazando las credenciales (no una caída ni un límite de peticiones). */
+export function isSiigoCredentialError(error: unknown): boolean {
+  if (!(error instanceof SiigoError)) return false;
+  if (error.code === "siigo_unauthorized") return true;
+  return error.code === "siigo_auth_failed" && [400, 401, 403].includes(error.status);
+}
+
+/** Descarta el token cacheado de una empresa (p. ej. al cambiar sus credenciales). */
+export function invalidateSiigoToken(companyId: string): void {
+  tokenCache.delete(`company:${companyId}`);
+  authInFlight.delete(`company:${companyId}`);
+}
+
+/** Autentica SIEMPRE contra Siigo, sin usar ni dejar token en caché. */
+export async function verifySiigoCredentials(ctx: SiigoContext): Promise<void> {
+  const probeId = `__probe__${ctx.companyId}:${Date.now()}:${Math.random()}`;
+  try {
+    await runWithSiigoCompany({ ...ctx, companyId: probeId }, () => authenticateWithSiigo());
+  } finally {
+    invalidateSiigoToken(probeId);
+  }
+}
+
 export function resetSiigoTokenCache(): void {
   tokenCache.clear();
   authInFlight.clear();
