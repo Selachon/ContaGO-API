@@ -2,7 +2,7 @@ import { Router, Request, Response } from "express";
 import multer from "multer";
 import { v4 as uuidv4 } from "uuid";
 import { requireServiceKey, serviceKeyAuth } from "../middleware/serviceKey.js";
-import { ingestFromDian, ingestNewByDateRange, type IngestResult } from "../services/siigoDianIngestService.js";
+import { ingestFromDian, type IngestResult } from "../services/siigoDianIngestService.js";
 import { latestDianTokenForNit } from "../services/dianMailboxService.js";
 import { listLedgerRows, setInvoice } from "../services/facturacionService.js";
 import { TOOL_NAMES } from "../services/toolNames.js";
@@ -88,58 +88,10 @@ router.get("/dian/token-buzon", async (req: Request, res: Response) => {
   }
 });
 
-router.post("/dian/ingest", async (req: Request, res: Response) => {
-  const { companyKey, fechaInicio, fechaFin, skipCufes, maxDocuments } = req.body || {};
-  let tokenUrl = String(req.body?.tokenUrl || "").trim();
-  if (!companyKey || !ISO.test(String(fechaInicio)) || !ISO.test(String(fechaFin)) || fechaInicio > fechaFin) {
-    return res.status(400).json({ ok: false, message: "Indica el rango de fechas (AAAA-MM-DD)." });
-  }
-  const nit = String(req.body?.nit || "").replace(/\D/g, "");
-  if (!tokenUrl) {
-    // Sin enlace pegado: se usa el token que llegó al buzón DIAN de ContaGO
-    try {
-      const t = nit.length >= 5 ? await latestDianTokenForNit(nit, 7) : null;
-      if (!t) return res.status(409).json({ ok: false, code: "NO_TOKEN", message: `No hay un token reciente para el NIT ${nit}. Pega el enlace de la DIAN o solicita un token y reenvíalo al buzón de ContaGO.` });
-      tokenUrl = t.tokenUrl;
-    } catch {
-      return res.status(502).json({ ok: false, message: "No se pudo leer el buzón DIAN." });
-    }
-  }
-
-  // El enlace debe ser del NIT de la empresa: así nunca se descargan facturas de otra
-  if (nit.length >= 5) {
-    const check = tokenNitCheck(tokenUrl, nit);
-    if (check) return res.status(400).json({ ok: false, message: check });
-  }
-
-  const jobId = uuidv4();
-  jobs.set(jobId, { status: "processing", progress: { step: "Iniciando...", current: 0, total: 0 }, userId: "contable-service", createdAt: Date.now() });
-
-  ingestNewByDateRange({
-    companyId: String(companyKey),
-    tokenUrl,
-    fechaInicio,
-    fechaFin,
-    maxDocuments: Math.min(Math.max(Number(maxDocuments) || 200, 1), 850),
-    skipCufes: Array.isArray(skipCufes) ? skipCufes.map(String) : [],
-    onProgress: (p) => { const j = jobs.get(jobId); if (j && j.status === "processing") j.progress = p; },
-    isCancelled: () => isJobAborted(jobs.get(jobId)),
-  })
-    .then((result) => {
-      const j = jobs.get(jobId);
-      if (!j || isJobAborted(j)) return;
-      j.status = "completed";
-      j.result = result;
-      j.progress = { step: "Completado", current: result.stats.downloaded, total: result.stats.listed };
-    })
-    .catch((err) => {
-      const j = jobs.get(jobId);
-      if (!j || isJobAborted(j)) return;
-      j.status = "error";
-      j.error = err instanceof Error ? err.message : "Error en la descarga desde la DIAN";
-    });
-
-  res.json({ ok: true, jobId });
+// Traer por mes + token ya no se ofrece: la consulta por fechas a las tablas de la DIAN puede devolver documentos que no corresponden al periodo.
+// Compras y ventas se traen con el listado exportado de la DIAN (/dian/ingest-listado).
+router.post("/dian/ingest", (_req: Request, res: Response) => {
+  res.status(410).json({ ok: false, code: "LISTADO_REQUERIDO", message: "Traer por mes con token ya no está disponible. Sube el listado de documentos exportado desde la DIAN y el token." });
 });
 
 router.get("/dian/ingest/:jobId/status", (req: Request, res: Response) => {
@@ -156,6 +108,7 @@ router.post("/dian/ingest-listado", listadoUpload.single("listado"), async (req:
   const companyKey = String(req.body?.companyKey || "");
   const nit = String(req.body?.nit || "").replace(/\D/g, "");
   const tokenUrl = String(req.body?.tokenUrl || "").trim();
+  const recibidos = String(req.body?.direccion || "emitidos") === "recibidos";   // compras: recibidos; ventas y documento soporte: emitidos
   if (!companyKey || !req.file) return res.status(400).json({ ok: false, message: "Sube el listado exportado desde la DIAN (.xlsx o .zip)." });
   if (!tokenUrl) return res.status(400).json({ ok: false, message: "Pega el enlace del token de la DIAN." });
   const check = tokenNitCheck(tokenUrl, nit);
@@ -165,8 +118,9 @@ router.post("/dian/ingest-listado", listadoUpload.single("listado"), async (req:
   let skipCufes: string[] = [];
   try {
     const listado = await extractCufesFromExcel(await resolveExcelBuffer(req.file));
-    if (listado.mixedDirections) return res.status(400).json({ ok: false, message: "El listado mezcla documentos emitidos y recibidos. Exporta solo los emitidos." });
-    if (listado.detectedDirection === "received") return res.status(400).json({ ok: false, message: "El listado es de documentos RECIBIDOS. Para ventas exporta el de emitidos." });
+    if (listado.mixedDirections) return res.status(400).json({ ok: false, message: `El listado mezcla documentos emitidos y recibidos. Exporta solo los ${recibidos ? "recibidos" : "emitidos"}.` });
+    if (recibidos && listado.detectedDirection === "sent") return res.status(400).json({ ok: false, message: "El listado es de documentos EMITIDOS. Para compras exporta el de recibidos." });
+    if (!recibidos && listado.detectedDirection === "received") return res.status(400).json({ ok: false, message: "El listado es de documentos RECIBIDOS. Para ventas y documentos soporte exporta el de emitidos." });
     cufes = [...new Set(listado.cufes)];
     skipCufes = JSON.parse(String(req.body?.skipCufes || "[]")).map(String);
   } catch (e) {
@@ -179,11 +133,12 @@ router.post("/dian/ingest-listado", listadoUpload.single("listado"), async (req:
   ingestFromDian({
     companyId: companyKey,
     tokenUrl,
-    grupo: "Emitidos",
+    grupo: recibidos ? "Recibidos" : "Emitidos",
     providedCufes: cufes,
     skipCufes,
     // Por tandas: lo ya guardado se omite, así que repetir «Traer» continúa donde quedó
     maxDocuments: 1000,
+    ...(recibidos ? { retryRounds: 3 } : {}),
     onProgress: (p) => { const j = jobs.get(jobId); if (j && j.status === "processing") j.progress = p; },
     isCancelled: () => isJobAborted(jobs.get(jobId)),
   })

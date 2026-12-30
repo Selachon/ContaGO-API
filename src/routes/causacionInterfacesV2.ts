@@ -518,6 +518,10 @@ router.post(
 );
 
 router.post("/empresas/:id/traer", async (req: Request, res: Response) => {
+  // Ya no se ofrece: la consulta por fechas a las tablas de la DIAN puede traer documentos que no son del periodo. Se trae con el listado (traer-compras / traer-ventas).
+  if (process.env.DIAN_MES_TOKEN_HABILITADO !== "1") {
+    return res.status(410).json({ status: "error", mensaje: "Traer por mes con token ya no está disponible. Sube el listado exportado desde la DIAN y el token." });
+  }
   try {
     const empresaId = await exigirEmpresa(req, res);
     if (!empresaId) return;

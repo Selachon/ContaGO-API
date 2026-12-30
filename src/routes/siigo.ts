@@ -2209,6 +2209,10 @@ export function createSiigoRouter(authMiddleware: RequestHandler = requireIntegr
   // Ingesta por MES, sin subir listado: lista y descarga directamente del portal
   // DIAN (mismo motor que /accounting/from-dian, sin el paso de Excel manual).
   router.post("/accounting/from-dian-month", async (req: Request, res: Response) => {
+    // Ya no se ofrece: la consulta por fechas a las tablas de la DIAN puede traer documentos que no son del periodo. Se trae con el listado (/accounting/from-dian).
+    if (process.env.DIAN_MES_TOKEN_HABILITADO !== "1") {
+      return res.status(410).json({ ok: false, code: "LISTADO_REQUERIDO", message: "Traer por mes con token ya no está disponible. Sube el listado de facturas recibidas exportado desde la DIAN y el token." });
+    }
     const companyId = req.header("X-Siigo-Company");
     if (!companyId) {
       return res.status(400).json({ ok: false, message: "Debes seleccionar una empresa Siigo." });
